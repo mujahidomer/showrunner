@@ -12,7 +12,7 @@ The What's running page is on; write off here to turn it off:
 - What's running page: on
 
 Options for the hooks (all off unless listed):
-- Track connectors: yes
+- Track connectors: yes (also lets it switch unused ones off, for your whole account)
 - Keep connectors on: Slack
 
 ## For helpers

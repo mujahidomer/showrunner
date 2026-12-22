@@ -33,6 +33,8 @@ Commands the lead runs:
   inbox [n]                      Print the last n saved messages (default 15).
   late [slug] [--after <min>]    Print OVERDUE lines, or "on time"; --after sleeps first, so it
               can run in the background as a wake-up timer.
+  connectors [name]              Whether another session used it in the last 2 h; no name: last use
+              of every server.
   anything else                  exits 0 and prints nothing.
 
 ROOT is $ORCH_HOME, or ~/.claude/orchestrators. No network access anywhere in this file.
@@ -50,7 +52,8 @@ Optional profile: ROOT/profile.md, free text the user writes. The start hook pri
 "## For helpers" section goes to subagents. The hooks also look for these lines in it:
   What's running page: off             No page: the hooks never mention or check it (default: on).
   Track connectors: yes                Log which connectors any session uses (.connectors.json)
-                                       and list the ones nobody used in 24 h at start.
+                                       and tell the lead to switch off, for the whole account,
+                                       the ones no session on this computer used in 2 h.
   Keep connectors on: A, B             Never list these.
   Helper rules in all app sessions: yes   Subagents of every desktop-app session get the helper
                                        rules, so those of sub-sessions get them too.
@@ -158,10 +161,13 @@ PAGE_STARTS = ("Agent", "Task", "mcp__ccd_session__start_session")
 PAGE_STEP_OFF = 300        # seconds a written step time may be off
 PAGE_NOTE_CAP = 700
 # Connector use across all sessions (connector switches are account-wide)
-CONN_IDLE = 24 * 3600
+CONN_IDLE = 2 * 3600       # off by default: a connector unused this long is to be switched off now
 CONN_THROTTLE = 60         # a server's use is written at most once a minute per session
-CONN_CORE = {"slack", "claude in chrome", "claude-artifacts"}  # never suggested for switching off
+CONN_CORE = {"claude in chrome", "claude-artifacts"}  # never suggested for switching off
 CONN_LINE_CAP = 250
+CONN_HEAD = ("CONNECTORS: switch off now unless this turn needs it (account-wide, say which; "
+             "unused 2 h on this computer): ")
+PROMPT_BYTES = 1024        # the whole prompt output, connector line included
 
 
 # ---------- small helpers ----------
@@ -792,7 +798,13 @@ def cmd_start():
         return
     if not first_call("start", data):
         return
-    print(start_output(hits, data.get("source")))
+    text = start_output(hits, data.get("source"))
+    print(text)
+    if CONN_HEAD in text:  # said at start: the prompt hook waits 2 h before it says it again
+        try:
+            conn_told(alert_folder(hits[0]), str(data.get("session_id") or ""), mark=True)
+        except Exception:
+            pass
 
 
 def start_output(hits, source):
@@ -1036,8 +1048,8 @@ def cmd_prompt():
         if local:
             reset_hands(alert_folder(local[0]))
         news = watchdog_news(alert_folder(local[0])) if local else []
-        if news:
-            print("\n".join(news)[:PROMPT_CAP])
+        if local:
+            print_prompt(news, alert_folder(local[0]), data)
         return  # nothing to say
     reset_hands(hits[0]["folder"])  # a new turn: the lead's hands-on count starts again
     if not first_call("prompt", data):
@@ -1093,8 +1105,7 @@ def cmd_prompt():
     if (not m or m.group(1) < TODAY) and first_today(folder):
         out.append("New day (once): one ask to archive finished sessions, get_usage once, set Pruned: " + TODAY + "."
                    + (f" Ledger {kb(size)} KB, aim 4." if LEDGER_TARGET < size <= LEDGER_LIMIT else ""))
-    if out:
-        print("\n".join(out)[:PROMPT_CAP])
+    print_prompt(out, folder, data)
 
 
 def changed_marker(mark, value):
@@ -1399,6 +1410,30 @@ def conn_rows(resp):
     return walk(resp)
 
 
+def conn_use(d, key, sid):
+    """Record a use now, keeping who else used it within CONN_IDLE (the `connectors` command needs it)."""
+    d["uses"][key] = {"t": NOW, "s": sid, "by": dict(conn_by(d["uses"].get(key)), **{sid: NOW})}
+
+
+def conn_by(use):
+    """{session: last use} within CONN_IDLE of one entry; older entries hold only the last session."""
+    use = use or {}
+    by = use.get("by") if isinstance(use.get("by"), dict) else {str(use.get("s")): use.get("t")} if use.get("s") else {}
+    return {s: float(t) for s, t in by.items() if NOW - float(t or 0) <= CONN_IDLE}
+
+
+def conn_uses(d, key, name):
+    """The log entries of one connector: by id, by name, and as the terminal names its tools."""
+    cli = "claude_ai_" + re.sub(r"[^A-Za-z0-9_-]", "_", name)
+    return [d["uses"][k] for k in dict.fromkeys((key, name, cli)) if isinstance(d["uses"].get(k), dict)]
+
+
+def conn_find(d, want):
+    """The key of a known connector by id or name, any case, or None. Two of one name: the one that is on."""
+    hits = [k for k, v in d["known"].items() if want.lower() in (k.lower(), str(v.get("name") or "").lower())]
+    return min(hits, key=lambda k: d["known"][k].get("status") == "disabled", default=None)
+
+
 def conn_update(d, data):
     """Apply one tool call to the use log; True when something changed."""
     tool = str(data.get("tool_name") or "")
@@ -1407,9 +1442,18 @@ def conn_update(d, data):
     if tool == "mcp__ccd_connectors__session_connectors_status":
         rows = conn_rows(data.get("tool_response"))
         if rows:
-            d["known"] = {str(r.get("id") or r.get("name")): {"name": str(r.get("name") or r.get("id")),
-                                                              "status": str(r.get("status") or "")}
-                          for r in rows if r.get("id") or r.get("name")}
+            old, known = d["known"], {}
+            for r in rows:
+                key, name = str(r.get("id") or r.get("name") or ""), str(r.get("name") or r.get("id") or "")
+                if not key:
+                    continue
+                was = old.get(key) or old.get(conn_find(d, name)) or {}
+                known[key] = {"name": name, "status": str(r.get("status") or "")}
+                if known[key]["status"] != "disabled":  # seen on for the first time: idle only 2 h from now
+                    on_at = NOW if was.get("status", "disabled") == "disabled" else was.get("on_at")
+                    if on_at:
+                        known[key]["on_at"] = on_at
+            d["known"] = known
             d["known_at"] = NOW
             changed = True
     elif tool == "mcp__ccd_connectors__set_session_connector_enabled":
@@ -1417,17 +1461,18 @@ def conn_update(d, data):
         want = str(inp.get("connector") or inp.get("connector_id") or "").strip()
         if want:
             on = bool(inp.get("enabled"))
-            key = next((k for k, v in d["known"].items() if want in (k, v.get("name"))), want)
+            key = conn_find(d, want) or want
             entry = d["known"].setdefault(key, {"name": want})
             entry["status"] = "connected" if on else "disabled"
-            if on:  # just turned on: not idle until a day has passed
-                d["uses"][key] = {"t": NOW, "s": sid}
+            if on:  # just turned on: not idle until CONN_IDLE has passed
+                entry["on_at"] = NOW
+                conn_use(d, key, sid)
             changed = True
     if tool.startswith("mcp__"):
         server = tool.split("__")[1] if tool.count("__") >= 2 else ""
         old = d["uses"].get(server) or {}
         if server and (NOW - float(old.get("t") or 0) >= CONN_THROTTLE or old.get("s") != sid):
-            d["uses"][server] = {"t": NOW, "s": sid}
+            conn_use(d, server, sid)
             changed = True
     return changed
 
@@ -1465,26 +1510,25 @@ def idle_connectors(d):
             continue
         if key.startswith(("ccd_", "plugin:", "plugin_")) or name.startswith(("ccd_", "plugin:")):
             continue
-        last = max(since, float((d["uses"].get(key) or {}).get("t") or 0),
-                   float((d["uses"].get(name) or {}).get("t") or 0))
+        last = max([since, float(v.get("on_at") or 0)] + [float(u.get("t") or 0) for u in conn_uses(d, key, name)])
         if NOW - last > CONN_IDLE:
             out.append(name)
     return out
 
 
-def connectors_line():
-    """One line (<= CONN_LINE_CAP bytes) for the lead's start output, or ''."""
+def connectors_line(start=True):
+    """One line (<= CONN_LINE_CAP bytes) for the lead: what to switch off now, or ''."""
     try:
         if not profile_on("Track connectors") or not os.path.exists(conn_path()):
             return ""
         d = conn_load()
         if not d["known"]:
             return ("Connectors: call session_connectors_status once so the hook learns which are on "
-                    "(it then lists ones no session used in 24 h).")
+                    "(it then names the ones to switch off: unused for 2 h).") if start else ""
         idle = idle_connectors(d)
         if not idle:
             return ""
-        head, tail = "Connectors no session used in 24 h, switch off (account-wide, say so): ", ""
+        head, tail = CONN_HEAD, ""
         if NOW - float(d.get("known_at") or NOW) > 3 * 86400:
             tail = " (list is old: session_connectors_status first)"
         names = ""
@@ -1498,6 +1542,78 @@ def connectors_line():
         return (head + names + tail)[:CONN_LINE_CAP]
     except Exception:
         return ""
+
+
+def conn_told(folder, sid, mark=False):
+    """True when this session got the connector line under CONN_IDLE ago; mark=True records it now."""
+    path = os.path.join(folder, ".connectors-told")
+    try:
+        told = {k: float(t) for k, t in json.loads(read(path)).items() if NOW - float(t) < CONN_IDLE}
+    except (OSError, ValueError, TypeError, AttributeError):
+        told = {}
+    if mark:
+        os.makedirs(folder, exist_ok=True)
+        write(path, json.dumps(dict(told, **{sid: NOW})), 0o600)
+    return sid in told
+
+
+def print_prompt(out, folder, data):
+    """The prompt hook's lines (PROMPT_CAP), then the connector line, at most once per CONN_IDLE per
+    session and only when it fits whole. Nothing idle: nothing printed."""
+    text = "\n".join(out)[:PROMPT_CAP]
+    try:
+        sid = str(data.get("session_id") or "")
+        line = "" if conn_told(folder, sid) else connectors_line(start=False)
+        both = "\n".join(t for t in (text, line) if t)
+        if line and len(both.encode()) < PROMPT_BYTES:
+            conn_told(folder, sid, mark=True)
+            text = both
+    except Exception:
+        pass
+    if text:
+        print(text)
+
+
+def cmd_connectors(args):
+    """connectors [name]: may this one go off now, or (no name) when each server was last used."""
+    if not profile_on("Track connectors"):
+        print("connector use is not tracked (profile line `Track connectors: yes`): switch one off only on a yes.")
+        return
+    if not os.path.exists(conn_path()):
+        print("no connector log yet: call session_connectors_status first.")
+        return
+    d, want = conn_load(), " ".join(args).strip()
+    if want:
+        key = conn_find(d, want)
+        if not key:
+            print(f"{want}: not in the log; call session_connectors_status first.")
+            return
+        name = str(d["known"][key].get("name") or key)
+        if d["known"][key].get("status") == "disabled":
+            print(f"{name}: already off.")
+            return
+        if name.lower() in (CONN_CORE | {n.strip().lower() for n in profile_option("Keep connectors on").split(",") if n.strip()}):
+            print(f"{name}: stays on.")
+            return
+        mine = {i[:8] for i in cli_ids()}
+        others = [t for u in conn_uses(d, key, name) for s, t in conn_by(u).items() if s not in mine]
+        if others:
+            print(f"{name}: another session used it {int((NOW - max(others)) / 60)} min ago. Leave it on; the hook names it later.")
+        else:
+            print(f"{name}: no other session on this computer used it in 2 h. Switch it off (account-wide, say so).")
+        return
+    day = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(float(t)))
+    print(f"Log since {day(d.get('since') or NOW)}, this computer only. A server not listed: no use since then.")
+    names = {}
+    for key, v in d["known"].items():
+        name = str(v.get("name") or key)
+        used = [float(u.get("t") or 0) for u in conn_uses(d, key, name)]
+        names.update({k: 1 for k in (key, name, "claude_ai_" + re.sub(r"[^A-Za-z0-9_-]", "_", name))})
+        if v.get("status") != "disabled":
+            print(f"- {name} (connector, on): " + (f"last used {day(max(used))}" if used else "no use logged"))
+    for key, u in sorted(d["uses"].items()):
+        if key not in names and not key.startswith("ccd_"):
+            print(f"- {key} (plugin or local): last used {day(u.get('t') or 0)}")
 
 
 # ---------- the "What's running" page ----------
@@ -1864,7 +1980,7 @@ def cmd_filed():
 HOOKS = {"start": cmd_start, "prompt": cmd_prompt, "precompact": cmd_precompact,
          "stop": cmd_stop, "subagent": cmd_subagent, "pretool": cmd_pretool,
          "posttool": cmd_posttool}
-COMMANDS = {"init": cmd_init, "find": cmd_find, "inbox": cmd_inbox, "late": cmd_late, "filed": lambda args: cmd_filed()}
+COMMANDS = {"init": cmd_init, "find": cmd_find, "inbox": cmd_inbox, "late": cmd_late, "connectors": cmd_connectors, "filed": lambda args: cmd_filed()}
 
 
 def main():

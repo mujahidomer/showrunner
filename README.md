@@ -65,7 +65,7 @@ In a session that is not an orchestrator they print nothing and save nothing. Th
 - **Sends:** the hooks send nothing. No network, no telemetry. The What's running page is written by Claude with its own artifact tools, not by the hooks. What the hooks print becomes part of your Claude conversation, like anything else you type there.
 - **Private data:** `inbox.md` holds your messages word for word. Don't paste secrets, and don't share that folder.
 
-Off unless you switch it on in your profile: a log of which connectors your sessions use, helper rules in all app sessions, and a hint in projects that have a ledger.
+Off unless you switch it on in your profile: a log of which connectors your sessions use (`Track connectors: yes`; the orchestrator then also switches off, for your whole account, the ones no session on this computer used in 2 hours, except those in `Keep connectors on:`), helper rules in all app sessions, and a hint in projects that have a ledger.
 
 **Stall watchdog (optional, macOS only).** A background job that notifies you when a helper is late. The plugin never installs it. [The playbook](plugin/skills/orchestrator/playbook.md) has the steps, or ask your orchestrator to set it up.
 

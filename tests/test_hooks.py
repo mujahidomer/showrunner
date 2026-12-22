@@ -1143,7 +1143,7 @@ check("46b the lead judges each named spot from the picture; briefs list the spo
       and "`spot (width) -> /abs/after.png -> what is seen" in docs["agents/runner.md"], "")
 check("46b 'Fits, no overflow' is not a pass: playbook and runner", all("Fits, no overflow" in docs[f] for f in ("playbook.md", "agents/runner.md")), "")
 
-# 47 connector use log: switches are account-wide, so off only when no session used one in 24 h
+# 47 connector use log: switches are account-wide, so off only when no session used one in 2 h
 CJ = os.path.join(ROOT, ".connectors.json")
 hook("posttool", {"session_id": "pppppppp-plain", "tool_name": "mcp__x__y", "tool_input": {}})
 check("47 no profile: connector use is not logged at all", not os.path.exists(CJ))
@@ -1159,7 +1159,7 @@ check("47 any session's mcp__ use is logged with time and session, with no outpu
 status = {"servers": [
     {"name": "Notion", "id": GR, "kind": "connector", "status": "connected"},
     {"name": "Metabase", "id": MB, "kind": "connector", "status": "connected"},
-    {"name": "Slack", "id": SL_ID, "kind": "connector", "status": "connected"},
+    {"name": "Claude in Chrome", "id": SL_ID, "kind": "connector", "status": "connected"},
     {"name": "Firecrawl", "id": FC, "kind": "connector", "status": "connected"},
     {"name": "Spotify", "id": "55ee66ff-spot", "kind": "connector", "status": "disabled"},
     {"name": "plugin:design:slack", "kind": "plugin", "status": "connected"},
@@ -1168,23 +1168,23 @@ post_at(day0, {"session_id": "pppppppp-plain", "tool_name": "mcp__ccd_connectors
                "tool_response": [{"type": "text", "text": json.dumps(status)}]})
 cj = json.loads(read(CJ))
 check("47 a session_connectors_status result teaches which claude.ai connectors exist (connector rows only)",
-      sorted(v["name"] for v in cj["known"].values()) == ["Firecrawl", "Metabase", "Notion", "Slack", "Spotify"], cj.get("known"))
+      sorted(v["name"] for v in cj["known"].values()) == ["Claude in Chrome", "Firecrawl", "Metabase", "Notion", "Spotify"], cj.get("known"))
 C_SID = "cccccccc-1111-2222"
 fresh("conn-piece", [C_SID])
 out = run(HOOK, ["start"], stdin=json.dumps({"session_id": C_SID, "source": "startup"}), extra={"ORCH_TEST_NOW": str(day0 + 3600)})[1]
-check("47 under 24 h of log: no switch-off line", "switch off" not in out, out[:300])
-post_at(day0 + 20 * 3600, {"session_id": "qqqqqqqq-other", "tool_name": f"mcp__{GR}__get_meetings", "tool_input": {}})
-post_at(day0 + 20 * 3600, {"session_id": "qqqqqqqq-other", "tool_name": "mcp__ccd_connectors__set_session_connector_enabled",
+check("47 under 2 h of log: no switch-off line", "switch off" not in out, out[:300])
+post_at(day0 + 29 * 3600, {"session_id": "qqqqqqqq-other", "tool_name": f"mcp__{GR}__get_meetings", "tool_input": {}})
+post_at(day0 + 29 * 3600, {"session_id": "qqqqqqqq-other", "tool_name": "mcp__ccd_connectors__set_session_connector_enabled",
                            "tool_input": {"connector": "Spotify", "enabled": True}})
 outs = {}
 for src in ("startup", "resume", "compact"):
     outs[src] = run(HOOK, ["start"], stdin=json.dumps({"session_id": C_SID, "source": src}),
                     extra={"ORCH_TEST_NOW": str(day0 + 30 * 3600)})[1]
 line = next((l for l in outs["startup"].splitlines() if "switch off" in l), "")
-check("47 after 24 h: one line naming on-but-unused connectors (Firecrawl, Metabase), account-wide, <= 250 bytes",
+check("47 after 2 h: one line naming on-but-unused connectors (Firecrawl, Metabase), account-wide, <= 250 bytes",
       "Firecrawl" in line and "Metabase" in line and "account-wide" in line and len(line.encode()) <= 250, line)
-check("47 never listed: Slack (core), Notion (used by another session 10 h ago), Spotify (just turned on), "
-      "plugin and other servers", not any(w in line for w in ("Slack", "Notion", "Spotify", "plugin", "artifacts")), line)
+check("47 never listed: Claude in Chrome (core), Notion (used by another session 1 h ago), Spotify (just turned on), "
+      "plugin and other servers", not any(w in line for w in ("Chrome", "Notion", "Spotify", "plugin", "artifacts")), line)
 check("47 the line shows on startup, resume and compact", all("switch off" in o for o in outs.values()), "")
 post_at(day0 + 30 * 3600, {"session_id": "qqqqqqqq-other", "tool_name": "mcp__ccd_connectors__set_session_connector_enabled",
                            "tool_input": {"connector": FC, "enabled": False}})
@@ -1202,6 +1202,105 @@ post_at(day0, {"session_id": "pppppppp-plain", "tool_name": "mcp__ccd_connectors
 out = run(HOOK, ["start"], stdin=json.dumps({"session_id": C_SID, "source": "startup"}), extra={"ORCH_TEST_NOW": str(day0 + 31 * 3600)})[1]
 line = next((l for l in out.splitlines() if "switch off" in l), "")
 check("47 30 idle connectors: the line stays <= 250 bytes and says how many more", len(line.encode()) <= 250 and "more" in line, line)
+# 1.2.15 off by default: 2 h limit, an order, also on a prompt once per 2 h per session
+H = 3600
+def ask(ts, sid=C_SID, prompt="next", cwd=None):
+    return run(HOOK, ["prompt"], stdin=json.dumps(dict({"session_id": sid, "prompt": prompt}, **({"cwd": cwd} if cwd else {}))),
+               extra={"ORCH_TEST_NOW": str(ts)})[1]
+def begin(ts, src="startup", sid=C_SID):
+    return run(HOOK, ["start"], stdin=json.dumps({"session_id": sid, "source": src}), extra={"ORCH_TEST_NOW": str(ts)})[1]
+def cline(o):
+    return next((l for l in o.splitlines() if l.startswith("CONNECTORS: switch off now")), "")
+def learn(ts, rows, sid="pppppppp-plain"):
+    post_at(ts, {"session_id": sid, "tool_name": "mcp__ccd_connectors__session_connectors_status", "tool_input": {},
+                 "tool_response": json.dumps({"servers": [{"name": n, "id": i, "kind": "connector", "status": st} for n, i, st in rows]})})
+def switch(ts, name, on, sid="qqqqqqqq-other"):
+    post_at(ts, {"session_id": sid, "tool_name": "mcp__ccd_connectors__set_session_connector_enabled",
+                 "tool_input": {"connector": name, "enabled": on}})
+def use(ts, server, sid):
+    post_at(ts, {"session_id": sid, "tool_name": f"mcp__{server}__x", "tool_input": {}})
+os.remove(CJ)
+fresh("conn-piece", [C_SID])
+C2 = "c2c2c2c2-1111-2222-3333-444444444444"
+fresh("conn-piece-two", [C2])
+begin(day0); ask(day0); ask(day0, C2)  # the ordinary first lines are out of the way
+ON = [("Firecrawl", FC, "connected"), ("Metabase", MB, "connected"), ("Claude in Chrome", SL_ID, "connected"), ("Spotify", "spot-id", "disabled")]
+use(day0, FC, "pppppppp-plain")
+learn(day0, ON)
+check("47b nothing idle yet (1 h 59): start and prompt say nothing", not cline(begin(day0 + 2 * H - 60)) and ask(day0 + 2 * H - 60) == "", ask(day0 + 2 * H - 60))
+o = ask(day0 + 2 * H + 60)
+check("47b idle past 2 h: the prompt orders the switch-off, names them, says account-wide and this computer",
+      "Firecrawl" in cline(o) and "Metabase" in cline(o) and "account-wide" in cline(o) and "this computer" in cline(o)
+      and "Chrome" not in o and "Spotify" not in o, o)
+check("47b once per 2 h per session: silent on the next prompts, another session still gets it",
+      ask(day0 + 2 * H + 120) == "" and ask(day0 + 4 * H) == "" and cline(ask(day0 + 2 * H + 120, C2)) != "")
+check("47b still idle 2 h later: said again", cline(ask(day0 + 4 * H + 61)) != "")
+check("47b start and compaction always show it, and the prompt after them stays silent",
+      cline(begin(day0 + 7 * H)) and cline(begin(day0 + 7 * H + 60, "compact")) and ask(day0 + 7 * H + 120) == "")
+# just switched on: by the tool (any case), or seen on in a status answer
+switch(day0 + 9 * H, "spotify", True)
+learn(day0 + 9 * H + 60, ON[:3] + [("Spotify", "spot-id", "connected"), ("Canva", "canva-id", "connected")])
+o = cline(ask(day0 + 10 * H + 59 * 60))
+check("47b just switched on (by the tool, or first seen on): not listed before its 2 h, others are",
+      "Firecrawl" in o and "Spotify" not in o and "Canva" not in o, o)
+learn(day0 + 10 * H, ON[:3] + [("Spotify", "spot-id", "connected"), ("Canva", "canva-id", "connected")])
+o = cline(begin(day0 + 11 * H + 120))
+check("47b after its own 2 h it is listed; a later status answer doesn't restart the clock", "Spotify" in o and "Canva" in o, o)
+use(day0 + 11 * H + 180, "claude_ai_Canva", "tttttttt-terminal")
+o = cline(begin(day0 + 11 * H + 240))
+check("47b a terminal session's use (claude_ai_ name) counts", "Spotify" in o and "Canva" not in o, o)
+for n in ("Firecrawl", "Metabase", "Spotify", "Canva"):
+    switch(day0 + 12 * H, n, False)
+check("47b all off: silent at start and on a prompt", not cline(begin(day0 + 20 * H)) and not cline(ask(day0 + 20 * H, C2)))
+learn(day0 + 20 * H, [("Slack", "slack-id", "connected")])
+o = cline(begin(day0 + 23 * H))
+check("47b Slack is off until needed like the rest: listed once idle", "Slack" in o, o)
+# may this one go off now? other sessions of the last 2 h, own use never hides theirs
+now = time.time()
+os.remove(CJ)
+use(now - 3 * H, MB, C_SID)
+learn(now - 3 * H, ON)
+use(now - 1800, FC, "qqqqqqqq-other"); use(now - 60, FC, C_SID); use(now - 60, MB, C_SID); use(now - 60, "plugin_design_linear", C_SID)
+def may(*a, sid=C_SID):
+    return run(HOOK, ["connectors", *a], sid=sid)[1]
+check("47c connectors X: another session used it 30 min ago, my own later use doesn't hide it: leave it on",
+      "Leave it on" in may("firecrawl") and "30 min ago" in may("firecrawl"), may("firecrawl"))
+check("47c connectors X: only my session used it: switch it off", "Switch it off" in may("Metabase"), may("Metabase"))
+check("47c connectors X: off, core and unknown ones are said as such", "already off" in may("Spotify") and "stays on" in may("Claude in Chrome")
+      and "session_connectors_status first" in may("Nope"), may("Nope"))
+o = may()
+check("47c connectors: last use of all, plugin and local servers too, and since when it logs",
+      "Log since" in o and "this computer only" in o and "plugin_design_linear (plugin or local): last used" in o
+      and "- Firecrawl (connector, on): last used" in o and "Spotify" not in o and "ccd_" not in o, o)
+# the size limit: a full prompt output plus 30 idle connectors
+os.remove(CJ)
+learn(day0, [(f"Connector number {i:02d}", f"id-{i:02d}-xxxxxxxx", "connected") for i in range(30)])
+LC = os.path.join(ROOT, "conn-piece", "ledger.md")
+open(LC, "a").write("\n" + "".join(f"- **Long ask number {i} \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9 with more words (22 Dec):** [todo] x\n" for i in range(12)))
+open(LC, "a").write("\n## Sessions\n" + "".join(f"- helper {i} with a long name · working · expect 00:01\n" for i in range(9)))
+o = ask(day0 + 30 * H, prompt="status?")
+check("47b a full prompt output plus the connector line stays under 1 KB, the line whole",
+      len(o.encode()) <= 1024 and len(o) > 400 and "more" in cline(o) and len(cline(o).encode()) <= 250, (len(o.encode()), o))
+# a lead whose ledger lives in the project gets it too, and nothing is written there
+LP, L2 = os.path.join(home, "work", "conn-local"), "l2l2l2l2-1111-2222-3333-444444444444"
+os.makedirs(os.path.join(LP, "docs", "dev"))
+open(os.path.join(LP, "docs", "dev", "ledger.md"), "w").write("<!-- orchestrator-sessions: " + L2 + " -->\n# Local\n\n## Asks\n")
+o1, o2 = ask(day0 + 30 * H, L2, cwd=LP), ask(day0 + 30 * H + 60, L2, cwd=LP)
+check("47b a project-ledger lead gets the line once too; nothing written in the project",
+      cline(o1) and o2 == "" and os.listdir(os.path.join(LP, "docs", "dev")) == ["ledger.md"], (o1, o2))
+check("47b a session that is not a lead gets nothing on a prompt", ask(day0 + 30 * H, "zzzzzzzz-plain-session") == "")
+profile("- Track connectors: yes\n- Keep connectors on: Connector number 00, connector number 01\n")
+o = cline(ask(day0 + 40 * H, C2))
+check("47d Keep connectors on: never listed, and `connectors` says they stay on", "number 02" in o and "number 00" not in o and "number 01" not in o
+      and "stays on" in may("Connector number 00"), o)
+before = read(CJ)
+for p_ in (None, "- Call me: Sam\n", "- Track connectors: no\n"):
+    profile(p_)
+    use(day0 + 50 * H, FC, C_SID)
+    check(f"47d not opted in ({p_!r}): no line at start or on a prompt, nothing logged, `connectors` says ask first",
+          not cline(begin(day0 + 50 * H)) and not cline(ask(day0 + 50 * H)) and "CONNECTORS" not in ask(day0 + 60 * H, C2) and read(CJ) == before
+          and "only on a yes" in may("Firecrawl"), may("Firecrawl"))
+profile("- Track connectors: yes\n- Keep connectors on: Linear, Figma\n")
 # concurrent writers: 12 sessions at once, each a different server; no use lost, file stays valid JSON
 os.remove(CJ)
 procs = [subprocess.Popen([sys.executable, "-I", HOOK, "posttool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -1219,15 +1318,18 @@ check("47 12 sessions writing at once: all 12 uses kept, valid JSON, no output, 
 open(CJ, "w").write("{garbage")
 rc, out, err = post_at(day0, {"session_id": "pppppppp-plain", "tool_name": f"mcp__{GR}__x", "tool_input": {}})
 check("47 a damaged log: starts over, exit 0, no output", rc == 0 and out == "" and GR in json.loads(read(CJ))["uses"], (rc, out))
+check("47 playbook: off is the default, 2 h, the log's limit, plugin servers, hiding only on a yes; finished rows corrected",
+      all(w in read(os.path.join(SKILL, "playbook.md")) for w in ("ff is the default", "last 2 h", "this computer only", "deniedMcpServers",
+          "next new chat", "reread the finished rows")) and "24 h, switch off" not in read(HOOK))
 os.environ.pop("ORCH_NO_DEDUPE", None)
 t0 = time.time()
 for _ in range(5):
     post_at(day0, {"session_id": "pppppppp-plain", "tool_name": f"mcp__{GR}__x", "tool_input": {}})
 dt = (time.time() - t0) / 5
 check("47 a logged mcp__ call costs under 150 ms", dt < 0.15, round(dt, 3))
-check("47 SKILL.md: say so when turning a connector on; off only on a yes or as the profile says",
+check("47 SKILL.md: say so when turning a connector on; off only on a yes, or by itself when opted in",
       "turned on X (all sessions), usable next turn" in read(os.path.join(SKILL, "SKILL.md"))
-      and "Turn one off only on a yes, or as the profile says" in read(os.path.join(SKILL, "SKILL.md")), "")
+      and "Turn one off only on a yes, or with `Track connectors: yes`" in read(os.path.join(SKILL, "SKILL.md")), "")
 profile(None)
 
 # 48 an older ledger with "Needs <name>" and "[needs <name>]" works as it is

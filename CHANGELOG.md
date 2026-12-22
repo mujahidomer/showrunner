@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.2 (2026-12-22)
+
+- Changed for profiles with `Track connectors: yes`: connectors are now off until a task needs one. The orchestrator itself switches off, for your whole account, those no session on this computer used in 2 hours (before: a list after 24 hours, switched off only on your yes). It says which. Name any to leave alone in `Keep connectors on:`, or remove the line to go back to asking. Without that line nothing is logged or switched off.
+- The reminder also comes on a message, at most once per 2 hours, not only at start. A connector that was just switched on gets its 2 hours first.
+- Slack is no longer always kept on. To keep it, add `Keep connectors on: Slack` to the profile.
+- New command `ledger-hook.py connectors [name]`: whether another session used it in the last 2 hours, and when each server was last used.
+- A new orchestrator looks once at the plugin and local servers that load, and proposes hiding duplicates and unused ones. Hiding needs your yes.
+- What's running page: when something is settled, finished rows it makes untrue are corrected too.
+
 ## 1.4.1 (2026-12-22)
 
 - The What's running page now opens by itself beside the chat every time you invoke the skill, so you see at once that the orchestrator is running. Where Claude can't open it (a phone or a terminal), you get the link in the first line.

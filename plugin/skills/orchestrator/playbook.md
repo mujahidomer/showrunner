@@ -8,10 +8,11 @@ Read the matching section before you start one of these. The every-turn rules ar
 2. Pick a slug `<project>-<piece>` (e.g. `shop-checkout`) and a title `<Piece> orchestrator`; `set_session_title` on `self` if you have that tool.
 3. `python3 -I $S/scripts/ledger-hook.py init <slug> "<Piece>"` creates `ledger.md`, `notes.md`, `sources.md` and `archive.md` and registers this session, so the ledger is still found after `/clear` or a resume. It also prints the profile, if there is one. One session runs one ledger; `--move` switches it.
 4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work. Otherwise leave the session where it is.
-5. Make its What's running page (next section, *Make the page*), open it beside the chat before you start the work and give the user the link once, unless the profile turns it off or this session has no artifact tools.
-6. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
-7. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
-8. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
+5. One look at the plugin and local servers that load here (`session_connectors_status` if you have it, the rows that aren't connectors). One with a claude.ai twin: use the twin and propose hiding the local copy. With `Track connectors: yes`, one unused for 30 days (`ledger-hook.py connectors` prints last use and since when it logs; a younger log proves nothing): propose hiding it here. One ask for all; on a yes add `{"serverName": "<name>"}` to `deniedMcpServers` in the project's `.claude/settings.json`. It works from the next new chat.
+6. Make its What's running page (next section, *Make the page*), open it beside the chat before you start the work and give the user the link once, unless the profile turns it off or this session has no artifact tools.
+7. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
+8. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
+9. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
 
 ## What's running page
 
@@ -40,7 +41,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 **The 9 rules**
 1. Row and plan item go up in the same turn the job starts, subagents and background jobs too.
-2. Row and plan item always change together: start, report, stall, merge, the user's answer.
+2. Row and plan item always change together: start, report, stall, merge, the user's answer. When an ask closes, reread the finished rows too and fix any it makes untrue (a done "Party plan" kept saying "only the name line is open" after the name was picked).
 3. Now holds only work that is really running. A finished job that waits (a yes, a merge, a phone test) moves to Waiting and says for what.
 4. Run `date` before every time you write. Never guess one.
 5. Every helper's brief carries the step rule (`$S/templates/brief.md`, *Status page*) with this page's slug.
@@ -58,7 +59,8 @@ One private page per orchestrator that shows the user what is running, waiting, 
 - Free text: name to use, tone, sidebar groups, connector preferences, helper model, standing permissions. Keep it under about 2,000 characters; the start hook prints it after every compaction.
 - `## For helpers`: at most 800 characters, given to every helper.
 - `What's running page: off`: no page for new orchestrators, and the hooks say nothing about an existing one. Without this line the page is on.
-- Other lines the hooks read, all off unless present: `Track connectors: yes`, `Keep connectors on: A, B`, `Helper rules in all app sessions: yes`, `Project ledger hint: yes`, `Watch folders: ~/code`. The comment at the top of `scripts/ledger-hook.py` explains each.
+- `Track connectors: yes`: the hooks log connector use, and the orchestrator switches off, for the whole account, connectors no session on this computer used in 2 h. `Keep connectors on: A, B` are left alone.
+- Other lines the hooks read, all off unless present: `Helper rules in all app sessions: yes`, `Project ledger hint: yes`, `Watch folders: ~/code`. The comment at the top of `scripts/ledger-hook.py` explains each.
 
 ## Building: with a board or straight away
 
@@ -120,8 +122,14 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 ## Connectors and tools
 
-- Connector switches are account-wide: `set_session_connector_enabled` changes every session and new chat, and an enabled connector's tools arrive the next turn. A denied plugin or server needs a new session; say so.
-- Unused connectors add cost to every session. With `Track connectors: yes` in the profile, the start hook lists the ones no session on this computer used in 24 h; the list says nothing about other computers. Switch off only on a yes, or if the profile allows it, and say which ones. Never one named in `Keep connectors on`.
+- The switch is account-wide: `set_session_connector_enabled` changes every session and new chat, and the tools arrive the next turn. A task needs one that is off: turn it on yourself, say "turned on X (all sessions), usable next turn" and end the turn.
+- Without `Track connectors: yes` in the profile: switch one off only on a yes. Every connector that is on adds cost to every session, so offer it once when many are on.
+- With `Track connectors: yes` **off is the default**: a claude.ai connector is on only while a task needs it, and you switch them yourself.
+  - The piece that needed it is finished: run `python3 -I $S/scripts/ledger-hook.py connectors X`. No other session used it in the last 2 h: switch it off and say so. Another one did: leave it on, or you cut that session off.
+  - The hook line "CONNECTORS: switch off now" (at start, after a compaction, and on a prompt at most once per 2 h) is an order for that turn, not a hint: switch off every one it names, except one this turn's task needs, and say which.
+  - Never off: Claude in Chrome, claude-artifacts, and any named in `Keep connectors on`.
+- Known limit: the use log covers this computer only, the switch covers the whole account. A cloud session or another computer can lose a connector the log calls unused. A switch made in the app is only seen after the next `session_connectors_status`.
+- Plugin and local servers can't be switched on inside a running chat; hiding or showing one works from the next new chat (*Start a new orchestrator*, step 5).
 
 ## Hand-over (only if the user asks for one)
 
