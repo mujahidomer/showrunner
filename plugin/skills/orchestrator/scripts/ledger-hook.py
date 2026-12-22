@@ -15,7 +15,15 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
               sending a picture the lead never opened is refused.
   posttool    PostToolUse, lead only: count its own hands-on calls since the last prompt; the
               5th gets a reminder to hand the rest to a helper, from the 10th a firmer one.
-              Reads never count. It never blocks.
+              Reads never count. It never blocks. It also keeps the "What's running" page honest,
+              for the page named on the ledger's Setup line only: after the lead starts a helper or
+              session, a reminder to write its row; after a db_write to that page, a warning when a
+              sessions/* row changed without a plan/* item, or when a step's time is over 5 minutes
+              off. A subagent shares the lead's session_id but carries an agent_id: its writes only
+              get the time check.
+  stop        Stop: when a row of that page changed this turn and no plan item did, hold the end of
+              the turn once (never when stop_hook_active), then start afresh. Without a page line
+              it does nothing; nothing else ever holds a reply.
 
 Commands the lead runs:
   init <slug> [title] [--move]   Create ROOT/<slug>/ from the templates (if new) and register
@@ -40,6 +48,7 @@ of the options below.
 
 Optional profile: ROOT/profile.md, free text the user writes. The start hook prints it; its
 "## For helpers" section goes to subagents. The hooks also look for these lines in it:
+  What's running page: off             No page: the hooks never mention or check it (default: on).
   Track connectors: yes                Log which connectors any session uses (.connectors.json)
                                        and list the ones nobody used in 24 h at start.
   Keep connectors on: A, B             Never list these.
@@ -141,6 +150,13 @@ SCREEN_TOOL = re.compile(r"^mcp__(?:Claude_Browser|claude-in-chrome|computer-use
                          r"remote-devices)__|screenshot", re.I)  # tool names only: a command is never searched for the word
 OWN_FILES = re.compile(r"(?:ledger-hook\.py|ctx\.py|watchdog\.py|/\.claude/orchestrators/|docs/dev/(?:ledger|sources)\.md)")
 HANDS_SOFT, HANDS_HARD = 5, 10
+# The "What's running" page: its line in the ledger's Setup section
+PAGE_LINE = re.compile(r"^- What['\u2019]s running page:[ \t]*(https://\S+).*?\bslug:[ \t]*`?"
+                       r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b.*$", re.M | re.I)
+PAGE_WRITE = re.compile(r"^mcp__.+__db_write$")
+PAGE_STARTS = ("Agent", "Task", "mcp__ccd_session__start_session")
+PAGE_STEP_OFF = 300        # seconds a written step time may be off
+PAGE_NOTE_CAP = 700
 # Connector use across all sessions (connector switches are account-wide)
 CONN_IDLE = 24 * 3600
 CONN_THROTTLE = 60         # a server's use is written at most once a minute per session
@@ -976,6 +992,9 @@ def ledger_first(path, text, size, budget):
     rest = [s[0] for s in secs if s[0] not in names]
     shown, partial, full = [], [], True
     lines = [l for l in pre if l.startswith("<!--") or l.startswith("# ")][:2]
+    page = None if page_off() else page_of(text)
+    if page:  # Setup is left out here, but the page must never be lost: a lead without it would publish another
+        lines.append(page[2])
     tail_len = 120 + len(path) + sum(len(n) + 2 for n in rest) + sum(len(s[0]) + 24 for s in order)
     used = 0
 
@@ -1481,19 +1500,166 @@ def connectors_line():
         return ""
 
 
+# ---------- the "What's running" page ----------
+
+def page_of(text):
+    """(link, slug, line) from the ledger's Setup section, or None. That line is the page's only
+    source: `- What's running page: <link> · slug: <uuid>`; a placeholder without a slug is no page."""
+    m = PAGE_LINE.search(section(text, "Setup"))
+    return (m.group(1), m.group(2).lower(), m.group(0).strip()) if m else None
+
+
+def page_off():
+    """True with "What's running page: off" in the profile. Without that line the page is on."""
+    return any(re.match(r"(?:no|off|false)\b", profile_option(f"What{q}s running page"), re.I) for q in ("'", "\u2019"))
+
+
+def page_hits(data):
+    """[(state file, link, slug)] of the ledgers this session leads that have a page."""
+    out = []
+    if page_off():
+        return out
+    for hit in find_hits(data, local=True):
+        try:
+            page = page_of(read(hit["path"]))
+        except OSError:
+            continue
+        if page:
+            out.append((os.path.join(alert_folder(hit), ".page-guard.json"), page[0], page[1]))
+    return out
+
+
+def page_state(path, sid):
+    try:
+        held = json.loads(read(path))
+        if held.get("sid") == sid and isinstance(held.get("rows"), list):
+            return held
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"sid": sid, "rows": [], "plan": False, "wrote": False, "told": False}
+
+
+def page_save(path, state):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    write(path, json.dumps(state), 0o600)
+
+
+def page_rows(rows):
+    shown = ", ".join(str(r)[:60] for r in rows[:6])
+    return shown + (f" +{len(rows) - 6} more" if len(rows) > 6 else "")
+
+
+def step_time_note(ops):
+    """The warning for the first step whose time is over 5 minutes off, or ''."""
+    import datetime
+    utc = datetime.timezone.utc
+    now = datetime.datetime.fromtimestamp(NOW, utc)
+    for op in ops:
+        if not str(op.get("path", "")).startswith("steps/"):
+            continue
+        at = str((op.get("data") or {}).get("at") or "")
+        if not at:
+            continue
+        try:
+            # Python 3.9 reads neither "Z" nor the "+0530" that `date +%z` writes
+            iso = re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", at.replace("Z", "+00:00"))
+            off = abs((datetime.datetime.fromisoformat(iso) - now).total_seconds())
+        except (ValueError, TypeError):
+            off = 9e9
+        if off > PAGE_STEP_OFF:
+            local = now.astimezone().replace(microsecond=0).isoformat()  # this computer's zone, with its own offset
+            return ("What's running page: the step time 'at' you wrote is wrong (guessed). The real time is " + local
+                    + ". Correct a step you just finished or started now, and run `date` before each step.")
+    return ""
+
+
+def page_note(data):
+    """After a tool call: the reminder or warning about this ledger's page, or ''."""
+    tool = str(data.get("tool_name") or "")
+    helper = bool(data.get("agent_id"))  # subagents share the lead's session_id; only they carry an agent_id
+    if tool in PAGE_STARTS:
+        pages = [] if helper else page_hits(data)
+        if not pages:
+            return ""
+        path, _, slug = pages[0]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with Lock(os.path.dirname(path)):
+            s = page_state(path, str(data.get("session_id") or ""))
+            if s.get("told") and not s.get("wrote"):
+                return ""  # told once and never wrote: this session may have no artifact tools, so don't nag
+            if not s.get("told"):
+                page_save(path, dict(s, told=True))
+        return (f"What's running page: add or update this job's row now (db_write {slug} sessions/<id>, kind helper or "
+                "session, state, doing, expect) and its plan/* item, in this turn. Its brief must tell it to add one step per "
+                "main action: steps/<job>_<nn> {job: row id, text, status done|working|failed, at ISO with offset}; on its report, "
+                "write the steps it skipped. No db_write tool in this session: skip all of this.")
+    if not PAGE_WRITE.match(tool):
+        return ""
+    inp = data.get("tool_input") or {}
+    to = str(inp.get("slug") or "").strip().rstrip("/")
+    page = next((p for p in page_hits(data) if to and (to.lower() == p[2] or to == p[1].rstrip("/"))), None)
+    if not page:
+        return ""
+    ops = inp.get("ops") or []
+    if isinstance(ops, str):
+        try:
+            ops = json.loads(ops)
+        except ValueError:
+            ops = []
+    ops = [o for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
+    note = step_time_note(ops)
+    if helper:
+        return note
+    paths = [str(o.get("path", "")) for o in ops]
+    touched = [p.split("/", 1)[1] for p in paths if p.startswith("sessions/")]
+    os.makedirs(os.path.dirname(page[0]), exist_ok=True)
+    with Lock(os.path.dirname(page[0])):  # writes sent together must not lose each other's rows
+        s = page_state(page[0], str(data.get("session_id") or ""))
+        s["rows"] = sorted(set(s["rows"]) | set(touched))
+        s["plan"] = bool(s.get("plan")) or any(p.startswith("plan/") for p in paths)
+        page_save(page[0], dict(s, wrote=True))
+    if note or not touched or s["plan"]:
+        return note
+    return (f"What's running page: you changed session rows {page_rows(s['rows'])} but no plan item yet this turn. Update every "
+            f"plan/* item tied to that work now (db_list {page[2]} plan; status working/waiting/done/todo + a true 'now' line; "
+            "add an item for new work). Row and plan item always change together.")
+
+
 def cmd_posttool():
     data = hook_input()
     try:
         log_connector_use(data)
     except Exception:
         pass
-    msg = count_hands(data)
+    notes = [count_hands(data)[:300]]
+    try:
+        notes.append(page_note(data)[:PAGE_NOTE_CAP])
+    except Exception:
+        pass
+    msg = "\n".join(n for n in notes if n)
     if msg:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg[:300]}}))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": msg}}))
 
 
 def cmd_stop():
-    """No-op: a Stop hook must never hold a reply (kept for old settings)."""
+    """Hold the end of a turn once when a row of the page changed and no plan item did.
+    No ledger, no page line, or nothing changed: silent. Nothing else may hold a reply."""
+    data = hook_input()
+    if data.get("agent_id"):
+        return
+    sid = str(data.get("session_id") or "")
+    for path, _, slug in page_hits(data):
+        if not os.path.exists(path):
+            continue
+        with Lock(os.path.dirname(path)):  # read and reset as one step, so a doubled hook blocks once
+            s = page_state(path, sid)
+            page_save(path, dict(s, rows=[], plan=False))
+        if s["rows"] and not s.get("plan") and not data.get("stop_hook_active"):
+            print(json.dumps({"decision": "block", "reason": (
+                f"What's running page out of step: session rows {page_rows(s['rows'])} changed this turn but no plan item did. "
+                f"The user reads the plan to know what's happening: db_list {slug} plan, fix every item tied to this work "
+                "(status + now line), then finish.")[:PAGE_NOTE_CAP]}))
+            return
 
 
 def cmd_subagent():

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0 (2026-12-22)
+
+New: the What's running page.
+
+- Each new orchestrator makes one private page in your claude.ai account that shows what is running, waiting (and what needs you), next and done today, in your own time zone. Existing orchestrators get one only when you ask.
+- On by default. `What's running page: off` in your profile turns it off. Without Claude's artifact tools the orchestrator says so once and works as before.
+- The page's link stays in the ledger, so a compaction, a resume or a hand-over keeps the same page.
+- New hook at the end of a reply: if a job on the page changed and its plan line didn't, it asks Claude once to fix that. It does nothing in any other case.
+- The tool hook also reminds Claude to add a new job to the page, and warns when a step's time is more than 5 minutes off.
+- Helpers write their steps to the page; the brief template has the line for it.
+- Start a new session after updating, so the new hook is loaded.
+
 ## 1.3.0 (2026-12-22)
 
 First public version.

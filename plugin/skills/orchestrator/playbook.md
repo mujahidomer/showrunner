@@ -8,9 +8,46 @@ Read the matching section before you start one of these. The every-turn rules ar
 2. Pick a slug `<project>-<piece>` (e.g. `shop-checkout`) and a title `<Piece> orchestrator`; `set_session_title` on `self` if you have that tool.
 3. `python3 -I $S/scripts/ledger-hook.py init <slug> "<Piece>"` creates `ledger.md`, `notes.md`, `sources.md` and `archive.md` and registers this session, so the ledger is still found after `/clear` or a resume. It also prints the profile, if there is one. One session runs one ledger; `--move` switches it.
 4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work. Otherwise leave the session where it is.
-5. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
-6. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
-7. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
+5. Make its What's running page (next section, *Make the page*) and give the user the link once, unless the profile turns it off or this session has no artifact tools.
+6. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
+7. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
+8. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
+
+## What's running page
+
+One private page per orchestrator that shows the user what is running, waiting, next and done today, from `$S/templates/whats-running.html`. The page refreshes itself every 15 s from its own database: you only write documents, never publish it again. It shows every time in the viewer's own time zone.
+
+**Whether to make one.** The ledger's Setup line is the only source: `- What's running page: <link> · slug: <uuid>`. If it is there, use it and never make another (after a compaction, a resume, a hand-over; the start hook prints it even when Setup is cut). New orchestrator: make it. An older ledger without the line: only when the user asks, or on a resume after one short question ("Want a What's running page for this piece?").
+- `What's running page: off` in the profile: don't make one, don't write to one, don't mention it. The hooks are silent about it too.
+- No `mcp__claude-artifacts__*` tools in this session (a terminal, some plans; `ToolSearch` finds none): say so in one line, put `none (no artifact tools here)` on the Setup line in place of the placeholder, and carry on. Never bring it up again in that session. If the line already names a page, leave the line as it is and skip the writes.
+- A step below fails twice: carry on without the page and say so in one line.
+
+**Make the page** (this order):
+1. Load the tools: `ToolSearch` `select:mcp__claude-artifacts__guide,mcp__claude-artifacts__publish_files,mcp__claude-artifacts__declare_capabilities,mcp__claude-artifacts__db_write,mcp__claude-artifacts__db_list`. Call `guide` once with `intent: "other"`, if you haven't in this session.
+2. Bash: `mkdir -p <scratchpad>/whats-running-page && cp "$S/templates/whats-running.html" <scratchpad>/whats-running-page/`, then `Read` that copy. The copy is needed: `publish_files` refuses a path inside the installed plugin folder ("only files this session is allowed to read can be attached"). No scratchpad: any temporary folder this session may read.
+3. `publish_files` with `files: [{"as": "index.html", "path": "<scratchpad>/whats-running-page/whats-running.html"}]`, `title: "What's running"`, `icon: "list"`, no `slug` (that makes a new page, private to the user). Keep `slug`, `url` and `version` from the answer.
+4. `declare_capabilities` with that `slug`, `base_version: <version>`, `capabilities: {"db": {"rules": [{"path": "", "read": "view", "write": "admin"}]}}`. Without it the page has no database. Its note about a missing cover picture: ignore it.
+5. At once, not at the end of the turn, put the line in the ledger's Setup in place of the placeholder: `- What's running page: <url> · slug: <slug>`. The hooks read only this line.
+6. First `db_write`: the first plan items and rows. Then give the user the link once.
+
+**What is in it** (`db_write` to the slug; times are this computer's local time with its offset, from `date +%Y-%m-%dT%H:%M:%S%z`):
+- `plan/<nn>`: `{n, text, now, status, job, done_at}`. `text` = title of 2 to 4 words, `now` = one short line, `job` = its row's id. `status`: `working` (Now), `needs` (Waiting, "Needs you"), `waiting` or `blocked` (Waiting), `todo` (Next), `done` with `done_at` (Done today).
+- `sessions/<id>`: `{kind: helper|session, name, state, doing, expect, updated_at, waiting_for}`. Ids: `helper_<name>` for a subagent or background job, `local_<first 8>` for a session. `state`: `working`, `waiting`, `needs_you`, `blocked`, `done`. A row whose plan item is `needs` stays `waiting`: `needs_you` is only for a row with no plan item, or the job shows twice.
+- `steps/<job>_<nn>`: `{job, text, status: working|done|failed, at}`.
+- A document that exists needs `ifVersion` (from `db_list`), or the whole call is refused. Put the row and its plan item in one call; one call at a time.
+
+**The 9 rules**
+1. Row and plan item go up in the same turn the job starts, subagents and background jobs too.
+2. Row and plan item always change together: start, report, stall, merge, the user's answer.
+3. Now holds only work that is really running. A finished job that waits (a yes, a merge, a phone test) moves to Waiting and says for what.
+4. Run `date` before every time you write. Never guess one.
+5. Every helper's brief carries the step rule (`$S/templates/brief.md`, *Status page*) with this page's slug.
+6. When a helper reports, write the steps it skipped and the next state at once.
+7. The page takes the live line and "No update for…" from the job's own newest step, so missing steps make a running job look dead.
+8. Plain words the user understands. A `needs` line says what they do and what it gives them. No commit hashes, jargon or bare PR numbers.
+9. Work moved to another session leaves this page: close its row and plan item here.
+
+**What the hooks do.** After `Agent` or `start_session`: a reminder with the slug (once only, until this session has written to the page). After a `db_write` to this page: a warning when a row changed without a plan item, or when a step's time is over 5 minutes off (it gives the real time). End of the turn: held once if a row changed and no plan item did. A subagent's own writes only get the time check. A session keeps the hooks it started with.
 
 ## The profile
 
@@ -18,7 +55,8 @@ Read the matching section before you start one of these. The every-turn rules ar
 
 - Free text: name to use, tone, sidebar groups, connector preferences, helper model, standing permissions. Keep it under about 2,000 characters; the start hook prints it after every compaction.
 - `## For helpers`: at most 800 characters, given to every helper.
-- Lines the hooks themselves read, all off unless present: `Track connectors: yes`, `Keep connectors on: A, B`, `Helper rules in all app sessions: yes`, `Project ledger hint: yes`, `Watch folders: ~/code`. The comment at the top of `scripts/ledger-hook.py` explains each.
+- `What's running page: off`: no page for new orchestrators, and the hooks say nothing about an existing one. Without this line the page is on.
+- Other lines the hooks read, all off unless present: `Track connectors: yes`, `Keep connectors on: A, B`, `Helper rules in all app sessions: yes`, `Project ledger hint: yes`, `Watch folders: ~/code`. The comment at the top of `scripts/ledger-hook.py` explains each.
 
 ## Building: with a board or straight away
 
@@ -87,7 +125,7 @@ Read the matching section before you start one of these. The every-turn rules ar
 
 1. Bring the ledger current; Now says what you were about to do. `detach_session` every live sub-session and write its id into Sessions.
 2. `start_session` with `"user_asked"`, `"fresh"`, title `<Piece> orchestrator (n+1)`, prompt `/orchestrator resume <slug>`.
-3. The new session runs `python3 -I $S/scripts/ledger-hook.py init <slug>` (registers it, prints the ledger and unsaved messages) and `detach_session self`. It messages the live sessions so they report to it, then archives the old orchestrator.
+3. The new session runs `python3 -I $S/scripts/ledger-hook.py init <slug>` (registers it, prints the ledger and unsaved messages) and `detach_session self`. It keeps the ledger's What's running page and never makes a second one. It messages the live sessions so they report to it, then archives the old orchestrator.
 4. Give the user the link in one line. A report that still reaches the old one is copied into the ledger.
 
 ## Project ledgers
@@ -96,7 +134,7 @@ A project can keep its own ledger at `docs/dev/ledger.md`. If one of its first l
 
 ## Outside the desktop app
 
-- **Terminal:** the ledger, hooks and helpers work; the session, sidebar, connector and keep-awake tools don't exist. Use subagents instead of sub-sessions and skip routing.
+- **Terminal:** the ledger, hooks and helpers work; the session, sidebar, connector and keep-awake tools don't exist. Use subagents instead of sub-sessions and skip routing. Without the artifact tools there is no What's running page either.
 - **A chat on the phone or the web:** no hooks, scripts or helpers. Keep the same rules by hand: the ledger as a file or artifact in that conversation, one line per ask, updated at the end of each turn, and never "done" before you checked the result.
 - **A machine with no lasting home folder** (a cloud session): set `ORCH_HOME` to a folder that lasts.
 

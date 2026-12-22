@@ -29,6 +29,14 @@ If another plugin also has an `/orchestrator` command, use the full name: `/show
 
 **Your preferences (optional).** Create `~/.claude/orchestrators/profile.md` with anything it should always know: your name, tone (for example "ADHD mode"), sidebar groups, which model helpers use. Start from [the example](plugin/skills/orchestrator/templates/profile.md). Without the file you get neutral defaults. Updates never touch it.
 
+## The What's running page
+
+Each new orchestrator makes one web page and gives you its link once. Open it on any device where you are signed in to claude.ai. It shows what is running **now** (with the latest step), what is **waiting** and for what (a yellow dot means it needs you), what is **next**, and what was **done today**. It refreshes by itself every 15 seconds and shows times in your own time zone.
+
+- **Private to you.** Claude publishes the page in your own claude.ai account and only you can open it, unless you share it. Your job titles, short status lines and steps are stored there.
+- **It needs Claude's artifact tools** (`claude-artifacts`). If a session doesn't have them, for example in a terminal or on some plans, Claude says so once and works without the page.
+- **Turn it off** with one line in `~/.claude/orchestrators/profile.md`: `What's running page: off`.
+
 ## Updates
 
 Automatic updates are off by default for marketplaces like this one. Turn them on once: `/plugin` > Marketplaces > select this marketplace > turn on auto-update.
@@ -49,11 +57,12 @@ In a session that is not an orchestrator they print nothing and save nothing. Th
 | A helper starts | Gives it the helper rules |
 | Claude reads a picture over 1600 px (macOS) | Makes a smaller copy and reads that one, without a permission prompt for that read |
 | Claude sends you a picture | Refuses if Claude never opened it |
-| Claude uses a tool | Counts its own hands-on steps and reminds it to use a helper |
+| Claude uses a tool | Counts its own hands-on steps and reminds it to use a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time) |
+| Claude finishes a reply | If a job on the What's running page changed and its plan line didn't, asks Claude once to fix that before it stops. Otherwise nothing |
 
 - **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; the start of a session's transcript after `/clear` or a resume, to find its ledger again.
 - **Writes:** `~/.claude/orchestrators/` (or `$ORCH_HOME`), and small temporary files in your system's temp folder. Nothing in your projects.
-- **Sends:** nothing. No network, no telemetry. What the hooks print becomes part of your Claude conversation, like anything else you type there.
+- **Sends:** the hooks send nothing. No network, no telemetry. The What's running page is written by Claude with its own artifact tools, not by the hooks. What the hooks print becomes part of your Claude conversation, like anything else you type there.
 - **Private data:** `inbox.md` holds your messages word for word. Don't paste secrets, and don't share that folder.
 
 Off unless you switch it on in your profile: a log of which connectors your sessions use, helper rules in all app sessions, and a hint in projects that have a ledger.
@@ -70,7 +79,7 @@ Your ledgers stay. Delete `~/.claude/orchestrators/` yourself if you don't want 
 
 ## Known limits
 
-- Built for the Claude desktop app's Code tab on macOS. In a terminal, the ledger, hooks and helpers work, but starting and filing sub-sessions does not.
+- Built for the Claude desktop app's Code tab on macOS. In a terminal, the ledger, hooks and helpers work, but starting and filing sub-sessions does not, and there is no What's running page without the artifact tools.
 - Linux: written to work, not tested. Pictures are not made smaller there. Windows: not tested; the hooks need `sh` and `python3`.
 - In cloud sessions the ledger lasts only as long as the machine; set `ORCH_HOME` to a folder that is kept.
 - Don't install two plugins with the same name: only one copy's hooks run.

@@ -29,6 +29,8 @@ results = []
 
 def run(script, args, sid=None, host=None, stdin=None, extra=None):
     env = {"HOME": home, "PATH": os.environ["PATH"], "ORCH_NO_DEDUPE": "1", "TMPDIR": home}
+    if os.environ.get("TZ"):  # so the whole suite can run in another zone: TZ=Asia/Kolkata python3 tests/test_hooks.py
+        env["TZ"] = os.environ["TZ"]
     if sid:
         env["CLAUDE_CODE_SESSION_ID"] = sid
     if host:
@@ -854,16 +856,16 @@ timing["prompt (stranger)"] = round(median_ms("prompt", {"session_id": "zzzzzzzz
 print("      timings (ms, median of 7):", timing)
 check("35 every hook runs in under 200 ms (median)", all(v < 200 for v in timing.values()), timing)
 
-# 36 the plugin's hooks.json: every command fails safe, no Stop hook
+# 36 the plugin's hooks.json: every command fails safe; Stop is there for the What's running page only
 hooks36 = json.load(open(HOOKS_JSON))["hooks"]
 c36 = [h["command"] for ev in hooks36.values() for g in ev for h in g["hooks"]]
-check("36 plugin hooks.json: six hooks, no Stop, each ends in '|| true', PreToolUse only on Read|SendUserFile",
-      len(c36) == 6 and "Stop" not in hooks36 and all(c.endswith("|| true") for c in c36)
+check("36 plugin hooks.json: seven hooks with Stop, each ends in '|| true', PreToolUse only on Read|SendUserFile",
+      len(c36) == 7 and " stop " in hooks36["Stop"][0]["hooks"][0]["command"] and all(c.endswith("|| true") for c in c36)
       and hooks36.get("PreToolUse", [{}])[0].get("matcher") == "Read|SendUserFile", c36)
 m36 = hooks36.get("PostToolUse", [{}])[0].get("matcher", "")
-check("36 PostToolUse 'posttool' matches Bash, Edit, Write, NotebookEdit, Read and mcp__ tools, not Agent",
-      all(re.fullmatch(m36, t) for t in ("Bash", "Edit", "Write", "NotebookEdit", "Read", "mcp__Claude_Browser__computer",
-                                         "mcp__11aa22bb-aaaa__search")) and not re.fullmatch(m36, "Agent")
+check("36 PostToolUse 'posttool' matches Bash, Edit, Write, NotebookEdit, Read, Agent and mcp__ tools, not Grep",
+      all(re.fullmatch(m36, t) for t in ("Bash", "Edit", "Write", "NotebookEdit", "Read", "Agent", "mcp__Claude_Browser__computer",
+                                         "mcp__11aa22bb-aaaa__search")) and not re.fullmatch(m36, "Grep")
       and "posttool" in hooks36.get("PostToolUse", [{}])[0].get("hooks", [{}])[0].get("command", ""), m36)
 
 # ---- tests 37-43 ----
@@ -948,7 +950,9 @@ check("41 helper rules carry 'Source, not summary' and judging against the probl
 check("42 brief template asks for the problem word for word and the customer-facing text",
       "Problem, word for word" in read(os.path.join(SKILL, "templates", "brief.md"))
       and "Customer-facing text" in read(os.path.join(SKILL, "templates", "brief.md")))
-check("43 SKILL.md stays near 15 KB (under 17.5 KB)", os.path.getsize(os.path.join(SKILL, "SKILL.md")) < 17500,
+check("43 SKILL.md stays short (under 18.6 KB), and what a compaction brings back under 14.7 KB",
+      os.path.getsize(os.path.join(SKILL, "SKILL.md")) < 18600
+      and len(read(os.path.join(SKILL, "SKILL.md")).split("## Sub-sessions")[0].encode()) < 14700,
       os.path.getsize(os.path.join(SKILL, "SKILL.md")))
 
 # 44 a top-level lead with a repo-local ledger: never helper rules
@@ -1292,7 +1296,7 @@ before = tree(ROOT)
 for app in ({}, {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_HOST_SESSION_ID": "app_stranger-1"}):
     got = {c: shell(c, dict(stranger, **x), dict(app, HOME=home)) for c in CMDS for x in
            ([{}] if c != "posttool" else [{"tool_name": "mcp__x__y"}])}
-    check(f"50 not an orchestrator ({'app' if app else 'terminal'}): six hooks, exit 0, no output, no error", len(got) == 6 and all(v == (0, "", "") for v in got.values()), got)
+    check(f"50 not an orchestrator ({'app' if app else 'terminal'}): seven hooks, exit 0, no output, no error", len(got) == 7 and all(v == (0, "", "") for v in got.values()), got)
 check("50 ... and nothing written in the orchestrators folder", tree(ROOT) == before)
 for src in ("clear", "resume"):
     check(f"50 ... also silent on {src}", shell("start", dict(stranger, source=src), {"HOME": home}) == (0, "", ""))
@@ -1301,7 +1305,7 @@ for src in ("clear", "resume"):
 empty = os.path.join(home, "empty home")
 os.makedirs(empty)
 got = {c: shell(c, dict(stranger, cwd=empty), {"HOME": empty}) for c in CMDS}
-check("51 empty HOME: six hooks, exit 0, no output, no error, nothing created", all(v == (0, "", "") for v in got.values()) and os.listdir(empty) == [], (got, os.listdir(empty)))
+check("51 empty HOME: seven hooks, exit 0, no output, no error, nothing created", all(v == (0, "", "") for v in got.values()) and os.listdir(empty) == [], (got, os.listdir(empty)))
 nopy = os.path.join(home, "nopy")
 os.makedirs(nopy)
 for tool in ("dirname", "uname", "sh", "cat"):
@@ -1342,6 +1346,158 @@ check("53 resume of a helper whose text mentions the lead's id: not attached", o
 code = "".join(read(os.path.join(SKILL, "scripts", f)) for f in ("ledger-hook.py", "ctx.py", "watchdog.py"))
 check("54 the scripts import no network module and never load a LaunchAgent",
       not re.search(r"^\s*(?:import|from)\s+(?:socket|urllib|http|ssl|ftplib|smtplib|requests|asyncio)\b|launchctl\s|\bcurl\b", code, re.M))
+
+# 55 the What's running page: reminder, guard, Stop, all from the ledger's own line
+import datetime
+SLUG_A, SLUG_B = "aaaaaaaa-1111-4222-8333-444444444444", "bbbbbbbb-1111-4222-8333-444444444444"
+URL_A, URL_B = "https://claude.ai/artifact/AAAApage", "https://claude.ai/artifact/BBBBpage"
+def wbody(url, slug, extra=""):
+    return ("## Setup\n- Status: active · Pruned: 2099-01-01\n" + (f"- What's running page: {url} · slug: {slug}\n" if slug else "")
+            + "\n## Asks\n- **One (22 Dec):** [working] x\n\n## Now\nx\n" + extra)
+WA, WB, WN = ("wwwwaaaa-1111-2222-3333-444444444444", "wwwwbbbb-1111-2222-3333-444444444444", "wwwwnone-1111-2222-3333-444444444444")
+LA, _ = fresh("page-a", [WA], wbody(URL_A, SLUG_A))
+LB, _ = fresh("page-b", [WB], wbody(URL_B, SLUG_B))
+LN, _ = fresh("page-none", [WN], wbody("", ""))
+GA, GB, GN = (os.path.join(os.path.dirname(l), ".page-guard.json") for l in (LA, LB, LN))
+DBW = "mcp__claude-artifacts__db_write"
+def iso(off=0):
+    return datetime.datetime.fromtimestamp(time.time() + off, datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
+def dbw(paths, sid=WA, slug=SLUG_A, at=None, extra=None, as_text=False):
+    ops = [{"op": "set", "path": p_, "data": ({"at": at or iso()} if p_.startswith("steps/") else {"text": "x"})} for p_ in paths]
+    return post(DBW, {"slug": slug, "ops": json.dumps(ops) if as_text else ops}, sid=sid, extra=extra)[1]
+def wstop(sid=WA, active=False, extra=None):
+    rc_, out_, err_ = hook("stop", dict({"session_id": sid, "stop_hook_active": active, "hook_event_name": "Stop"}, **(extra or {})))
+    assert rc_ == 0, (rc_, err_)
+    return out_.strip()
+sent = []
+r = dbw(["sessions/helper_x"]); sent.append(r)
+check("55 right session: a row without its plan item warns at once, with this page's slug", "helper_x" in r and "no plan item" in r and SLUG_A in r, r)
+r = wstop(); sent.append(r)
+check("55 stop blocks once: decision block, names the row and the slug", json.loads(r or "{}").get("decision") == "block" and "helper_x" in r and SLUG_A in r, r)
+check("55 then it lets go (stop_hook_active, and again without it)", wstop(active=True) == "" and wstop() == "")
+dbw(["sessions/helper_x"])
+check("55 stop_hook_active is respected even with a row waiting, and it resets", wstop(active=True) == "" and wstop() == "")
+check("55 row and plan item in one call: no warning, no block", dbw(["sessions/helper_x", "plan/01"]) == "" and wstop() == "")
+r1, r2 = dbw(["sessions/helper_x"]), dbw(["plan/01"])
+check("55 the plan item right after the row: warned, then clear, no block", "no plan item" in r1 and r2 == "" and wstop() == "", (r1, r2))
+check("55 plan item first, then the row: nothing", dbw(["plan/01"]) == "" and dbw(["sessions/helper_x"]) == "" and wstop() == "")
+r = dbw(["sessions/helper_x"])
+check("55 the next turn starts afresh", "no plan item" in r and '"block"' in wstop(), r)
+check("55 ops sent as JSON text are read too", "helper_y" in dbw(["sessions/helper_y"], as_text=True) and '"block"' in wstop())
+check("55 the page's link works in place of the slug", "no plan item" in dbw(["sessions/helper_x"], slug=URL_A) and '"block"' in wstop())
+r = dbw(["steps/helper_x_01"], at=iso(-600)); sent.append(r)
+check("55 a step time 10 min off: warns and shows the real time", "wrong" in r and iso()[-6:] in r and iso()[:15] in r and "date" in r, r)
+check("55 a step time 10 min ahead, unreadable, or without a zone: warns", all("wrong" in dbw(["steps/helper_x_01"], at=a) for a in (iso(600), "11:05", iso()[:19])))
+check("55 a step time 4 min off, or in UTC with Z: fine", dbw(["steps/helper_x_01"], at=iso(-240)) == ""
+      and dbw(["steps/helper_x_01"], at=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")) == "")
+check("55 steps alone never block the stop", wstop() == "")
+sub55 = {"agent_id": "agent-7"}
+r = [dbw(["steps/helper_x_02"], extra=sub55), dbw(["sessions/helper_x"], extra=sub55), wstop()]
+check("55 a helper's writes (same session_id, own agent_id): no row or plan warning, no block", r == [""] * 3, r)
+check("55 a helper's wrong step time still warns", "wrong" in dbw(["steps/helper_x_02"], at=iso(-900), extra=sub55) and wstop() == "")
+dbw(["sessions/helper_x"]); dbw(["plan/01"], extra=sub55)
+check("55 a helper's plan write doesn't cover the lead's row", '"block"' in wstop())
+check("55 other slug: nothing", dbw(["sessions/helper_x", "steps/a_1"], slug="cccccccc-1111-4222-8333-444444444444", at=iso(-900)) == "" and wstop() == "")
+check("55 other session: nothing", dbw(["sessions/helper_x"], sid="wwwwzzzz-stranger") == "" and wstop(sid="wwwwzzzz-stranger") == ""
+      and post("Agent", {"prompt": "x"}, sid="wwwwzzzz-stranger")[1] == "")
+r = [dbw(["sessions/helper_x"], sid=WN), post("Agent", {"prompt": "x"}, sid=WN)[1], wstop(sid=WN)]
+check("55 no page line: nothing, and no state file", r == [""] * 3 and not os.path.exists(GN), r)
+LP, _ = fresh("page-placeholder", ["wwwwhold-1111"], read(os.path.join(SKILL, "templates", "ledger.md")).split("\n", 2)[2])
+check("55 the template's placeholder line is no page", "What's running page:" in read(LP) and post("Agent", {"prompt": "x"}, sid="wwwwhold-1111")[1] == "")
+LO, _ = fresh("page-elsewhere", ["wwwwelse-1111"], wbody("", "", f"\n## Next\n- What's running page: {URL_A} · slug: {SLUG_A}\n"))
+check("55 a page line outside Setup doesn't count", dbw(["sessions/helper_x"], sid="wwwwelse-1111") == "")
+ra, rb = post("Agent", {"prompt": "x"})[1], ""
+ra, rb = post("Agent", {"prompt": "x"}, sid=WA)[1], post("mcp__ccd_session__start_session", {"prompt": "x"}, sid=WB)[1]
+sent += [ra, rb]
+check("55 the reminder after Agent and start_session names each lead's own slug", SLUG_A in ra and SLUG_B not in ra and SLUG_B in rb and SLUG_A not in rb
+      and "steps/<job>_<nn>" in ra, (ra, rb))
+check("55 a helper that starts a helper: no reminder", post("Agent", {"prompt": "x"}, sid=WA, extra=sub55)[1] == "")
+dbw(["sessions/only_a"], sid=WA)
+r = [dbw(["plan/01"], sid=WB, slug=SLUG_B), dbw(["sessions/only_a"], sid=WB, slug=SLUG_A), wstop(sid=WB)]
+check("55 two ledgers never mix: B's plan write and B's write to A's page change nothing for A", r == [""] * 3 and "only_a" in wstop(sid=WA)
+      and "only_a" not in read(GB), r)
+ps = [subprocess.Popen([sys.executable, "-I", HOOK, "posttool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                       env=dict(os.environ, HOME=home)) for _ in range(12)]
+for i, p_ in enumerate(ps):
+    p_.stdin.write(json.dumps({"session_id": (WA, WB)[i % 2], "tool_name": DBW, "tool_input": {
+        "slug": (SLUG_A, SLUG_B)[i % 2], "ops": [{"op": "set", "path": f"sessions/{'ab'[i % 2]}{i}", "data": {}}]}}))
+    p_.stdin.close()
+for p_ in ps:
+    p_.wait(); p_.stdout.close()
+ga, gb = json.loads(read(GA))["rows"], json.loads(read(GB))["rows"]
+check("55 twelve writes at once from two leads: each file holds its own six rows", len(ga) == 6 and len(gb) == 6
+      and all(x[0] == "a" for x in ga) and all(x[0] == "b" for x in gb), (ga, gb))
+r = [subprocess.Popen([sys.executable, "-I", HOOK, "stop"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, HOME=home)) for _ in range(2)]
+for p_ in r:
+    p_.stdin.write(json.dumps({"session_id": WA, "stop_hook_active": False})); p_.stdin.close()
+r = [p_.stdout.read().strip() for p_ in r]
+check("55 the Stop hook registered twice blocks once", sorted(bool(x) for x in r) == [False, True], r)
+wstop(sid=WB)
+big = wbody(URL_A, SLUG_A, "\n## Decisions\n" + "- 22 Dec: a long decision line to fill the ledger past one hook output\n" * 400)
+open(LA, "w").write(read(LA).split("\n\n", 1)[0] + "\n\n" + big)
+for src in ("compact", "resume", "startup"):
+    out = hook("start", {"session_id": WA, "source": src})[1]
+    check(f"55 {src} with a ledger too big to print: the page line is still there, once", out.count(SLUG_A) == 1 and URL_A in out and len(out) <= 9500, len(out))
+check("55 after compaction the guard still reads the same slug", SLUG_A in post("Agent", {"prompt": "x"}, sid=WA)[1] and "no plan item" in dbw(["sessions/helper_x"]) and '"block"' in wstop())
+tdir = os.path.join(home, "tr55"); os.makedirs(tdir)
+open(os.path.join(tdir, WB + ".jsonl"), "w").write("{}\n")
+NEWB = "wwwwbbb2-1111-2222-3333-444444444444"
+open(os.path.join(tdir, NEWB + ".jsonl"), "w").write(json.dumps({"sessionId": WB}) + "\n")
+out = hook("start", {"session_id": NEWB, "source": "resume", "transcript_path": os.path.join(tdir, NEWB + ".jsonl")})[1]
+check("55 a resume under a new session_id finds the same page", SLUG_B in out and SLUG_B in post("Agent", {"prompt": "x"}, sid=NEWB)[1], out[:200])
+r = dbw(["sessions/" + "very_long_row_name_" * 20 + str(i) for i in range(40)]); sent.append(r)
+sent.append(wstop())
+check("55 every page message stays under 1 KB", all(sent) and max(len(x.encode()) for x in sent) <= 1024, [len(x.encode()) for x in sent])
+bad = [run(HOOK, ["stop"], stdin="{broken"), run(HOOK, ["posttool"], stdin=json.dumps({"session_id": WA, "tool_name": DBW, "tool_input": {"slug": SLUG_A, "ops": [1, None, {"path": 3}]}})),
+       run(HOOK, ["posttool"], stdin=json.dumps({"session_id": WA, "tool_name": DBW, "tool_input": {"slug": SLUG_A, "ops": "{no"}}))]
+open(GA, "w").write("garbage"); bad.append(run(HOOK, ["stop"], stdin=json.dumps({"session_id": WA})))
+dbw(["sessions/helper_x"]); bad.append(run(HOOK, ["stop"], stdin=json.dumps({"session_id": WA}), extra={"ORCH_TEST_FAIL": "stop"}))
+check("55 broken input, a broken state file or a crash: exit 0, no output", all(b[0] == 0 and b[1] == "" for b in bad), bad)
+brief55, play55, skill55 = (read(os.path.join(SKILL, *f)) for f in (("templates", "brief.md"), ("playbook.md",), ("SKILL.md",)))
+page55 = read(os.path.join(SKILL, "templates", "whats-running.html"))
+check("55 brief.md carries the step rule above the 'stop here' line", all(w in brief55.split("stop here")[0] for w in ("Status page:", "every 15 minutes", "15 plain words", "`date`", "no paths")))
+check("55 the page line, the publish steps and the 9 rules are in the docs", "- What's running page:" in skill55 and "declare_capabilities" in play55 and "The 9 rules" in play55)
+check("55 the template: title, no fixed time zone, 15 s, Done today, no ids", all(w in page55 for w in ("<h1>What's running</h1>", "DateTimeFormat('en-GB', {hour", "POLL = 15000", "Done today ("))
+      and "timeZone:" not in page55 and not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-|local_[0-9a-f]{8}", page55))
+
+# 55 any time zone: the computer's own local time and offset, never a fixed one
+def zoned(tz, at):
+    return run(HOOK, ["posttool"], extra={"TZ": tz}, stdin=json.dumps({"session_id": WA, "tool_name": DBW, "tool_input": {
+        "slug": SLUG_A, "ops": [{"op": "set", "path": "steps/helper_x_01", "data": {"at": at}}]}}))[1]
+for tz in ("America/New_York", "Asia/Kolkata"):
+    d_ = lambda off=0: subprocess.run([sys.executable, "-c", f"import time;print(time.strftime('%Y-%m-%dT%H:%M:%S%z', time.localtime(time.time()+{off})))"],
+                                      env=dict(os.environ, TZ=tz), capture_output=True, text=True).stdout.strip()
+    good, off10 = d_(), zoned(tz, d_(-600))
+    offset = good[-5:-2] + ":" + good[-2:]
+    check(f"55 TZ={tz}: `date +%z` output as it is, or with a colon in its offset: fine", zoned(tz, good) == "" and zoned(tz, good[:-5] + offset) == "", good)
+    check(f"55 TZ={tz}: 10 min off warns with that zone's own time and offset", good[:15] in off10 and offset in off10 and "+04:00" not in off10, off10)
+    check(f"55 TZ={tz}: a local time labelled as another zone warns", "wrong" in zoned(tz, good[:-5] + "+09:00"))
+wstop()
+
+# 55 no artifact tools: told once in a session that never writes to the page, then silent
+WT = "wwwwterm-1111-2222-3333-444444444444"
+fresh("page-term", [WT], wbody(URL_A, SLUG_A))
+r = [post("Agent", {"prompt": "x"}, sid=WT)[1] for _ in range(3)]
+check("55 a session that never writes to the page: one reminder, which says to skip it without db_write, then none", "skip" in r[0] and r[1:] == ["", ""] and wstop(sid=WT) == "", r)
+dbw(["sessions/helper_x", "plan/01"], sid=WT); wstop(sid=WT)
+check("55 once it has written, every new helper gets the reminder", all(SLUG_A in post("Agent", {"prompt": "x"}, sid=WT)[1] for _ in range(2)))
+fresh("page-none-tools", ["wwwwnoto-1111"], wbody("", "").replace("## Setup\n", "## Setup\n- What's running page: none (no artifact tools here)\n"))
+check("55 a ledger that says there is no page: nothing", post("Agent", {"prompt": "x"}, sid="wwwwnoto-1111")[1] == "" and wstop(sid="wwwwnoto-1111") == "")
+
+# 55 the profile turns the page off, and back on
+old55 = read(os.path.join(ROOT, "profile.md")) if os.path.exists(os.path.join(ROOT, "profile.md")) else None
+for line in ("What's running page: off", "- What\u2019s running page: Off", "* what's running page: no"):
+    profile("# Me\n\n" + line + "\n")
+    r = [post("Agent", {"prompt": "x"}, sid=WB)[1], dbw(["sessions/helper_x", "steps/a_1"], sid=WB, slug=SLUG_B, at=iso(-900)), wstop(sid=WB)]
+    check(f"55 profile {line!r}: no reminder, no warning, no block", r == [""] * 3, r)
+check("55 page off: the start hook still prints the profile line, and adds no page line to a big ledger",
+      "running page: no" in (o55 := hook("start", {"session_id": WA, "source": "compact"})[1]) and SLUG_A not in o55, o55[:300])
+for line in ("What's running page: on", "<!-- What's running page: off -->", read(os.path.join(SKILL, "templates", "profile.md"))):
+    profile(line + "\n")
+    check(f"55 profile {line[:34]!r}...: the page stays on", "no plan item" in dbw(["sessions/helper_x"], sid=WB, slug=SLUG_B) and '"block"' in wstop(sid=WB))
+profile(old55)
+check("55 docs: the off line is in the profile template, playbook, SKILL.md and README; no-tools rule in both", all("What's running page: off" in t for t in (play55, skill55, read(os.path.join(REPO, "README.md"))))
+      and "What's running page: on" in read(os.path.join(SKILL, "templates", "profile.md")) and "no artifact tools" in skill55 and "no artifact tools here" in play55)
 
 
 shutil.rmtree(home)

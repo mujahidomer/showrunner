@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What&#39;s running</title>
+<meta name="claude:search" content="A very simple live status list: what needs a person at the top, then the plan steps running now with the session doing each one and its finish time, a short Waiting list saying what each idle job waits for, the next steps as quiet lines, and today's finished steps and sessions folded into one closed accordion. It refreshes itself from its own database every 15 seconds, like a minimal job monitor or task list.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#FDFAF0,#1C1714);
+--ink:light-dark(#241A16,#F5EFE3);
+--soft:light-dark(rgba(36,26,22,.6),rgba(245,239,227,.62));
+--line:light-dark(rgba(36,26,22,.1),rgba(245,239,227,.12));
+--tag:light-dark(#EDE8DE,#2E2622);
+--mustard:#F2C230;--go:light-dark(#2E9A5B,#3DB56E);--grey:light-dark(#B9B1A5,#8A8079);--stop:#B5482A;
+/* one type scale: title, supporting line, meta, section label */
+--title:600 17px/24px Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;
+--support:400 15px/21px Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;
+--meta:13px;--label:600 14px/20px Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;
+--row-y:14px;--section:40px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 Figtree,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+main{max-width:560px;margin:0 auto;padding:max(36px,env(safe-area-inset-top,0px)) max(20px,env(safe-area-inset-right,0px)) 56px max(20px,env(safe-area-inset-left,0px))}
+h1{font-size:34px;line-height:1.05;font-weight:700;margin:0;letter-spacing:-.01em}
+#live{margin:8px 0 0;font-size:14px;color:var(--soft)}
+/* section labels: one style, one gap */
+.label{font:var(--label);color:var(--soft);margin:var(--section) 0 2px}
+ul{list-style:none;margin:0;padding:0}
+.rows>li{display:block;padding:var(--row-y) 0;border-bottom:1px solid var(--line)}
+.rows>li:last-child{border-bottom:0}
+.empty{font:var(--support);color:var(--soft)}
+/* the one row: lead | title + tag | time + chevron, supporting line under the title */
+.sum{display:grid;grid-template-columns:10px minmax(0,1fr) auto;column-gap:12px;align-items:start;border-radius:4px}
+details.row>summary{cursor:pointer;list-style:none}
+details.row>summary::-webkit-details-marker{display:none}
+details.row>summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.lead{grid-column:1;grid-row:1;justify-self:center;margin-top:7px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--grey)}
+.working{background:var(--go)}.needs_you{background:var(--mustard)}.blocked{background:var(--stop)}
+.queued{background:transparent;box-shadow:inset 0 0 0 2px var(--grey)}
+.tick{width:6px;height:11px;margin-top:4px;border-right:2px solid var(--grey);border-bottom:2px solid var(--grey);transform:rotate(45deg)}
+.head{grid-column:2;grid-row:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.ttl{font:var(--title);flex:0 0 auto;max-width:100%;overflow-wrap:anywhere}
+.muted .ttl{color:var(--soft)}
+.kind{font-style:normal;font-size:var(--meta);line-height:20px;font-weight:600;color:var(--soft);background:var(--tag);padding:0 8px;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.end{grid-column:3;grid-row:1;display:flex;align-items:center;gap:10px;height:24px}
+.t{font-size:var(--meta);line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
+details.row>summary .end::after{content:'';flex:none;width:6px;height:6px;margin:0 3px 3px 0;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg);transition:transform 150ms ease}
+details.row[open]>summary .end::after{transform:rotate(-135deg);margin:3px 3px 0 0}
+.sub{grid-column:2/4;grid-row:2;font:var(--support);color:var(--soft);margin-top:2px;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.stale{grid-column:2;grid-row:3;justify-self:start;margin-top:6px;font-size:var(--meta);color:var(--soft);background:var(--tag);padding:2px 10px;border-radius:999px}
+.stale[hidden]{display:none}
+/* steps under an open row, newest first, aligned with the title column */
+.hist{list-style:none;margin:10px 0 0 22px;padding:0;border:1px solid var(--line);border-radius:12px}
+.hist li{display:flex;gap:12px;align-items:baseline;padding:10px 14px;font:var(--support);border-bottom:1px solid var(--line)}
+.hist li:last-child{border-bottom:0}
+.hist .st{flex:1}
+.hist time{flex:none;font-size:var(--meta);color:var(--soft);font-variant-numeric:tabular-nums}
+.fail{font-style:normal;color:var(--stop);margin-left:6px}
+.now{font-style:normal;color:var(--go);font-weight:600;margin-left:6px}
+/* Done today: closed accordion whose label matches the other section labels */
+.fold{margin-top:calc(var(--section) - 12px)}
+.fold>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font:var(--label);color:var(--soft);min-height:44px;border-radius:4px}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary::after{content:'';width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform 150ms ease}
+.fold[open]>summary::after{transform:rotate(45deg) translate(-2px,-2px)}
+.fold>summary:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){details.row>summary .end::after,.fold>summary::after{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>What's running</h1>
+<p id="live">Connecting…</p>
+<section id="needsBox" hidden><h2 class="label">Needs you</h2><ul class="rows" id="needs"></ul></section>
+<section id="nowBox"><h2 class="label">Now</h2><ul class="rows" id="now"><li class="empty">Loading…</li></ul></section>
+<section id="waitBox" hidden><h2 class="label">Waiting</h2><ul class="rows" id="wait"></ul></section>
+<section id="nextBox" hidden><h2 class="label">Next</h2><ul class="rows" id="next"></ul></section>
+<details class="fold" id="doneBox" hidden><summary id="doneSum">Done today</summary><ul class="rows" id="done"></ul></details>
+</main>
+<script>
+{
+const POLL = 15000, STALE = 20 * 60000;
+const S = {sessions:[], needs:[], steps:[], plan:[], checked:0};
+const OPEN = new Set();
+let LAST = '', DONE_OPEN = false;
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// no fixed zone: every time and "today" is in the viewer's own time zone
+const hm = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit', hourCycle:'h23'});
+const dayF = new Intl.DateTimeFormat('en-CA', {year:'numeric', month:'2-digit', day:'2-digit'});
+const ms = v => { const t = Date.parse(String(v || '').replace(/([+-]\d\d)(\d\d)$/, '$1:$2')); // `date +%z` writes +0530, not every browser reads that
+  return isNaN(t) ? 0 : t; };
+const ago = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); return s < 60 ? s + ' s ago' : s < 3600 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ago'; };
+const mins = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
+const clean = v => String(v || '').trim();
+const at = x => x && ms(x.expect) ? hm.format(new Date(ms(x.expect))) : '';
+
+// steps of a job, newest first (the running step on top)
+const stepRows = id => S.steps.filter(s => s.job === id).sort((a, b) => (b.status === 'working') - (a.status === 'working') || ms(b.at) - ms(a.at));
+// last real sign of life: the row itself or the job's own steps (a step time in the future is a wrong guess, so it is ignored)
+const fresh = (id, x) => Math.max(0, ms(x && x.updated_at), ...S.steps.filter(s => s.job === id).map(s => ms(s.at)).filter(t => t <= Date.now() + 120000));
+// the job's newest step, when it is newer than the line written on the row
+const latest = (id, x) => { const s = stepRows(id)[0]; return s && ms(s.at) <= Date.now() + 120000 && ms(s.at) > ms(x && x.updated_at) ? (s.status === 'done' ? 'Done: ' : s.status === 'failed' ? 'Failed: ' : '') + clean(s.text) : ''; };
+const stepLi = s => '<li><span class="st">' + esc(s.text) + (s.status === 'failed' ? '<em class="fail">Failed</em>' : s.status === 'working' ? '<em class="now">Now</em>' : '') + '</span><time>' + (ms(s.at) ? hm.format(new Date(ms(s.at))) : '') + '</time></li>';
+
+// THE row, used by every section: lead mark, title, tag, time, supporting line, optional stale note, steps on open
+function row(o) {
+  const st = o.job ? stepRows(o.job) : [];
+  const inner = '<span class="lead ' + o.lead + '"></span>' +
+    '<span class="head"><span class="ttl">' + esc(o.title) + '</span>' + (o.tag ? '<em class="kind">' + esc(o.tag) + '</em>' : '') + '</span>' +
+    '<span class="end">' + (o.time ? '<span class="t">' + esc(o.time) + '</span>' : '') + '</span>' +
+    (o.sub ? '<span class="sub">' + esc(o.sub) + '</span>' : '') +
+    (o.up !== undefined ? '<span class="stale" data-up="' + o.up + '" hidden></span>' : '');
+  const cls = o.muted ? ' muted' : '';
+  if (!st.length) return '<li><div class="row' + cls + '"><div class="sum">' + inner + '</div></div></li>';
+  return '<li><details class="row' + cls + '" data-id="' + esc(o.id) + '"' + (OPEN.has(o.id) ? ' open' : '') + '><summary class="sum">' + inner + '</summary>' +
+    '<ol class="hist">' + st.map(stepLi).join('') + '</ol></details></li>';
+}
+
+function render() {
+  const key = JSON.stringify([S.sessions, S.needs, S.steps, S.plan]);
+  if (key === LAST) { tick(); return; }
+  LAST = key;
+  const today = dayF.format(new Date());
+  const isToday = v => !!ms(v) && dayF.format(new Date(ms(v))) === today;
+  const byId = id => S.sessions.find(x => x.id === id);
+  // a plan item's section comes from its own status
+  const where = s => ['working', 'now'].includes(s) ? 'now' : ['needs', 'needs_you', 'waiting', 'blocked'].includes(s) ? 'wait' : s === 'done' ? 'done' : 'next';
+  const plan = S.plan.slice().sort((a, b) => (+a.n || 0) - (+b.n || 0)).map(p => ({...p, sec: where(p.status)}));
+  const linkedAny = new Set(plan.map(p => p.job).filter(Boolean));
+  const linkedLive = new Set(plan.filter(p => p.sec !== 'done').map(p => p.job).filter(Boolean));
+  const waitWords = x => { const w = clean(x.waiting_for).replace(/^waiting for\s+/i, ''); return w ? 'Waiting for ' + w : ''; };
+  const sessionSub = x => {
+    const pre = x.state === 'needs_you' ? 'Needs you' : x.state === 'blocked' ? 'Blocked' : '';
+    return [pre, clean(x.doing), waitWords(x)].filter(Boolean).join('. ').replace(/\.\./g, '.') || (x.state === 'working' ? '' : 'Waiting');
+  };
+  const planSub = (p, j) => {
+    const t = clean(p.now) || (j && j.state !== 'done' ? clean(j.doing) : '');
+    return p.sec === 'wait' && /^(needs|needs_you)$/.test(p.status) ? 'Needs you' + (t ? ': ' + t : '') : t;
+  };
+  const planRow = (p, lead, extra) => { const j = p.job && byId(p.job);
+    return row({id: 'p:' + p.id, lead, title: p.text, tag: j && clean(j.name || j.id) !== clean(p.text) ? (j.name || j.id) : '', sub: (p.sec === 'now' && j && j.state !== 'done' && latest(p.job, j)) || planSub(p, j), job: p.job, ...extra}); };
+
+  // Needs you
+  const covered = new Set(S.needs.map(n => n.session).filter(Boolean));
+  const needs = S.needs.map(n => ({title: n.title, sub: clean(n.detail || n.text)}))
+    .concat(S.sessions.filter(x => x.state === 'needs_you' && !covered.has(x.id)).map(x => ({title: x.name || x.id, sub: clean(x.doing)}))).filter(n => n.title);
+  $('needsBox').hidden = !needs.length;
+  $('needs').innerHTML = needs.map((n, i) => row({id: 'n' + i, lead: 'dot needs_you', title: n.title, sub: n.sub})).join('');
+
+  // Now: plan items set to working, then running sessions no plan item links to
+  const now = plan.filter(p => p.sec === 'now').map(p => { const j = p.job && byId(p.job);
+      return planRow(p, 'dot working', {time: j && j.state !== 'done' ? at(j) : '', up: j && j.state !== 'done' ? fresh(p.job, j) : 0}); })
+    .concat(S.sessions.filter(x => x.state === 'working' && !linkedAny.has(x.id)).sort((a, b) => ms(a.expect) - ms(b.expect))
+      .map(x => row({id: 's:' + x.id, lead: 'dot working', title: x.name || x.id, sub: latest(x.id, x) || sessionSub(x), time: at(x), job: x.id, up: fresh(x.id, x)})));
+  $('now').innerHTML = now.length ? now.join('') : '<li class="empty">Nothing running</li>';
+
+  // Waiting: plan items set to needs/waiting, then idle or blocked sessions no open plan item links to
+  const lead = s => /^(needs|needs_you)$/.test(s) ? 'dot needs_you' : s === 'blocked' ? 'dot blocked' : 'dot queued';
+  const wait = plan.filter(p => p.sec === 'wait').map(p => planRow(p, lead(p.status), {}))
+    .concat(S.sessions.filter(x => !['working', 'done', 'needs_you'].includes(x.state) && !linkedLive.has(x.id)).sort((a, b) => ms(b.updated_at) - ms(a.updated_at))
+      .map(x => row({id: 's:' + x.id, lead: lead(x.state), title: x.name || x.id, sub: sessionSub(x), job: x.id})));
+  $('waitBox').hidden = !wait.length;
+  $('wait').innerHTML = wait.join('');
+
+  // Next
+  const next = plan.filter(p => p.sec === 'next').map(p => planRow(p, 'dot queued', {muted: true}));
+  $('nextBox').hidden = !next.length;
+  $('next').innerHTML = next.join('');
+
+  // Done today: done plan items and finished sessions no plan item links to, newest first
+  const done = plan.filter(p => p.sec === 'done' && isToday(p.done_at || (p.job && byId(p.job) || {}).updated_at)).map(p => { const j = p.job && byId(p.job);
+      return {t: j ? ms(j.updated_at) : 0, n: +p.n || 0, html: row({id: 'p:' + p.id, lead: 'tick', title: p.text, sub: clean(p.now), job: p.job, muted: true})}; })
+    .concat(S.sessions.filter(x => x.state === 'done' && !linkedAny.has(x.id) && isToday(x.updated_at)).map(x => ({t: ms(x.updated_at), n: 0,
+      html: row({id: 's:' + x.id, lead: 'tick', title: x.name || x.id, sub: clean(x.result || x.doing), job: x.id, muted: true})})))
+    .sort((a, b) => b.t - a.t || b.n - a.n);
+  $('doneBox').hidden = !done.length;
+  $('doneBox').open = DONE_OPEN;
+  $('doneSum').textContent = 'Done today (' + done.length + ')';
+  $('done').innerHTML = done.map(d => d.html).join('');
+  tick();
+}
+
+function tick() {
+  for (const tag of document.querySelectorAll('#now .stale[data-up]')) {
+    const up = +tag.dataset.up, stale = !!up && Date.now() - up > STALE;
+    tag.hidden = !stale;
+    if (stale) tag.textContent = 'No update for ' + mins(up);
+  }
+  if (S.checked) $('live').textContent = (Date.now() - S.checked < 60000 ? 'Live · ' : 'Not live · checked ') + ago(S.checked);
+}
+
+const take = snap => snap.docs.filter(d => d.exists).map(d => ({id:d.id, ...d.data()}));
+
+async function start() {
+  setInterval(tick, 1000);
+  $('doneBox').addEventListener('toggle', () => { DONE_OPEN = $('doneBox').open; });
+  document.addEventListener('toggle', e => { const d = e.target; if (d.classList && d.classList.contains('row')) { if (d.open) OPEN.add(d.dataset.id); else OPEN.delete(d.dataset.id); } }, true);
+  // local preview only: a harness can supply window.__SEED__ in place of the database
+  if (window.__SEED__) { Object.assign(S, window.__SEED__, {checked: Date.now()}); render(); return; }
+  const slow = setTimeout(() => { if (!S.checked) $('live').textContent = "Can't reach the data yet, still trying"; }, 10000);
+  let db = null;
+  try { db = await window.claude?.use?.('db'); } catch (e) {}
+  if (!db) { clearTimeout(slow); $('live').textContent = 'Not live · sign in to claude.ai to see it'; return; }
+  const sq = db.collection('sessions'), nq = db.collection('needs'), tq = db.collection('steps'), pq = db.collection('plan');
+  const got = (k, snap) => { S[k] = take(snap); if (!snap.metadata.fromCache) { S.checked = Date.now(); clearTimeout(slow); } render(); };
+  sq.onSnapshot(s => got('sessions', s), () => {});
+  nq.onSnapshot(s => got('needs', s), () => {});
+  tq.onSnapshot(s => got('steps', s), () => {});
+  pq.onSnapshot(s => got('plan', s), () => {});
+  let busy = false;
+  const poll = async () => {
+    if (busy) return; busy = true;
+    try { const [a, b, c, d] = await Promise.all([sq.get(), nq.get(), tq.get(), pq.get()]); S.sessions = take(a); S.needs = take(b); S.steps = take(c); S.plan = take(d); S.checked = Date.now(); clearTimeout(slow); render(); } catch (e) {}
+    busy = false;
+  };
+  poll();
+  setInterval(poll, POLL);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+}
+
+addEventListener('claude:export', e => e.detail.setRows('#now', S.sessions.map(x => ({Session:x.name, State:x.state, Doing:x.doing || '', Finish:x.state === 'done' ? 'Done' : at(x)}))));
+start();
+}
+</script>
+</body>
+</html>

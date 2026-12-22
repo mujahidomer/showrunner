@@ -8,6 +8,9 @@ Everything is optional. Comments like this one are ignored. -->
 - Helper model: opus
 - Merged branches and their worktrees may be removed without asking
 
+The What's running page is on; write off here to turn it off:
+- What's running page: on
+
 Options for the hooks (all off unless listed):
 - Track connectors: yes
 - Keep connectors on: Slack
