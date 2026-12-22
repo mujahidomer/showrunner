@@ -1606,6 +1606,158 @@ check("56 22 Dec: the page shows by itself every time the skill is invoked (SKIL
       and "is not an invocation" in play55 and "the link alone, first line" in play55)
 
 
+# 57 two copies of the plugin loaded at once (two folders): every event that prints does so once
+COPIES = [os.path.join(home, f"copy-{n}") for n in "ab"]
+for c_ in COPIES:
+    shutil.copytree(PLUGIN, c_)
+def pair(cmd, payload, copies=2, fail=None):
+    """The same event given to every copy at the same moment; the outputs that aren't empty."""
+    ps = []
+    for i in range(copies):
+        e_ = {"HOME": home, "PATH": os.environ["PATH"], "TMPDIR": home, "ORCH_SIPS": fake}
+        if fail == i:
+            e_["ORCH_TEST_FAIL"] = cmd
+        ps.append(subprocess.Popen([sys.executable, "-I", os.path.join(COPIES[i], "skills", "orchestrator", "scripts", "ledger-hook.py"), cmd],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=e_, cwd=home))
+    for p_ in ps:
+        p_.stdin.write(json.dumps(payload)); p_.stdin.close()
+    outs_ = [p_.stdout.read() for p_ in ps]
+    for p_ in ps:
+        p_.wait()
+    return [o_ for o_ in outs_ if o_.strip()]
+big57, unseen57 = png(os.path.join(home, "board-57.png"), 4220, 2736), png(os.path.join(home, "never-57.png"), 600, 400)
+mk57d = os.path.join(home, f"orch-hook-{os.getuid()}")
+WD = "wwwwdupe-1111-2222-3333-444444444444"
+LD, _ = fresh("page-dupe", [WD], wbody(URL_A, SLUG_A))
+def ev(tool, inp, tid, **kw):
+    d = dict({"session_id": WD, "prompt_id": "turn-1", "tool_name": tool, "tool_input": inp}, **kw)
+    return dict(d, tool_use_id=tid) if tid else d
+ROW = {"slug": SLUG_A, "ops": [{"op": "set", "path": "sessions/h1", "data": {"text": "x"}}]}
+pair("posttool", ev(DBW, dict(ROW, ops=ROW["ops"] + [{"op": "set", "path": "plan/01", "data": {}}]), "t-seed"))  # it writes, so reminders keep coming
+r = [len(pair("posttool", ev("Agent", {"prompt": "same words"}, f"t-agent-{i}"))) for i in range(4)]
+check("57 a helper started: one page reminder per tool call from two copies, and each of 4 identical-looking calls gets its own", r == [1] * 4, r)
+pair("stop", {"session_id": WD, "prompt_id": "turn-1"})
+r = [len(pair("posttool", ev(DBW, ROW, f"t-row-{i}"))) for i in range(3)]
+check("57 a row without its plan item: one warning per write", r == [1] * 3, r)
+r = [len(pair("posttool", ev(DBW, {"slug": SLUG_A, "ops": [{"op": "set", "path": "steps/a_1", "data": {"at": iso(-900)}}]}, "t-step", agent_id="ag1")))]
+check("57 a helper's wrong step time: one warning", r == [1], r)
+r = pair("stop", {"session_id": WD, "prompt_id": "turn-1"})
+check("57 stop: two copies hold the turn once", len(r) == 1 and '"block"' in r[0], r)
+r = pair("stop", {"session_id": WD, "prompt_id": "turn-1", "stop_hook_active": True})
+check("57 stop right after: silent", r == [], r)
+pair("prompt", {"session_id": WD, "prompt": "go", "prompt_id": "turn-2"})
+r = [pair("posttool", ev("Bash", {"command": "npm test"}, f"t-bash-{i}", prompt_id="turn-2")) for i in range(10)]
+check("57 two copies count a hands-on call once: reminded at the 5th and the 10th, once each",
+      [len(x) for x in r] == [0, 0, 0, 0, 1, 0, 0, 0, 0, 1] and "5 hands-on" in r[4][0] and "#10" in r[9][0], [len(x) for x in r])
+pair("prompt", {"session_id": WD, "prompt": "go", "prompt_id": "turn-3"})
+r = [pair("posttool", ev("Bash", {"command": "npm test"}, f"t-one-{i}", prompt_id="turn-3"), copies=1) for i in range(5)]
+check("57 one copy alone: counts as before", [len(x) for x in r] == [0, 0, 0, 0, 1], [len(x) for x in r])
+pair("prompt", {"session_id": WD, "prompt": "go", "prompt_id": "turn-4"})
+r = [pair("posttool", ev("Bash", {"command": "npm test"}, None, prompt_id="turn-4"), copies=1) for i in range(5)]
+check("57 no tool_use_id in the input: identical calls still count one by one", [len(x) for x in r] == [0, 0, 0, 0, 1], [len(x) for x in r])
+r = [len(pair("posttool", ev("Agent", {"prompt": "x"}, f"t-crash-{i}"), fail=i)) for i in range(2)]
+check("57 one copy crashes: the other prints", r == [1, 1], r)
+r = [pair("pretool", ev("Read", {"file_path": big57}, f"t-read-{i}")) for i in range(2)]
+check("57 pretool, a big picture: one answer per Read, with the small copy", [len(x) for x in r] == [1, 1] and all(".previews" in x[0] for x in r), r)
+r = pair("pretool", ev("SendUserFile", {"files": [unseen57]}, "t-send", transcript_path=tp))
+check("57 pretool, a picture never opened: refused once", len(r) == 1 and '"deny"' in r[0], r)
+r = [len(pair("subagent", {"session_id": WD, "prompt_id": "turn-4", "agent_id": f"ag-{i}", "agent_type": "x"})) for i in range(2)]
+check("57 helper rules: once per helper, and every helper gets them", r == [1, 1], r)
+r = [len(pair("start", {"session_id": WD, "source": s_})) for s_ in ("startup", "compact")] + [
+     len(pair("precompact", {"session_id": WD, "trigger": "auto"}))]
+check("57 start, compaction, precompact: once", r == [1, 1, 1], r)
+repo57 = os.path.join(home, "repo57")
+os.makedirs(os.path.join(repo57, "docs", "dev"))
+open(os.path.join(repo57, "docs", "dev", "ledger.md"), "w").write("<!-- orchestrator-sessions: llllocal-57-1111 -->\n# Local\n\n## Setup\n- x\n")
+CJ57 = read(CJ) if os.path.exists(CJ) else None
+old57 = read(os.path.join(ROOT, "profile.md")) if os.path.exists(os.path.join(ROOT, "profile.md")) else None
+profile("- Track connectors: yes\n")
+json.dump({"since": 1, "uses": {}, "known": {"n-id": {"name": "Notion", "status": "connected"}}}, open(CJ, "w"))
+r = []
+for i in range(4):
+    for f_ in (os.path.join(dp, n) for dp, _, ns in os.walk(ROOT) for n in ns if n == ".connectors-told"):
+        os.remove(f_)
+    r.append(len(pair("prompt", {"session_id": "llllocal-57-1111", "cwd": repo57, "prompt": "x", "prompt_id": f"loc-{i}"})))
+check("57 a lead whose ledger lives in the project: its prompt lines come once too", r == [1] * 4, r)
+mk57 = set(os.listdir(mk57d))
+pair("posttool", {"session_id": "zzzzzzzz-stranger", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_use_id": "z1"})
+pair("posttool", ev("Read", {"file_path": "/x/a.txt"}, "t-plain"))
+check("57 a stranger's call, or one that never earns a reminder: no marker written", set(os.listdir(mk57d)) == mk57, set(os.listdir(mk57d)) - mk57)
+
+# 58 a connector switch applies at the end of the turn: an answer that still shows the old state doesn't undo it
+def known(i):
+    return json.loads(read(CJ))["known"].get(i, {})
+def sw58(ts, name, on, sid="ssssssss-one", turn="A"):
+    post_at(ts, {"session_id": sid, "prompt_id": turn, "tool_name": "mcp__ccd_connectors__set_session_connector_enabled",
+                 "tool_input": {"connector": name, "enabled": on}})
+def st58(ts, rows, sid="ssssssss-one", turn="A"):
+    post_at(ts, {"session_id": sid, "prompt_id": turn, "tool_name": "mcp__ccd_connectors__session_connectors_status", "tool_input": {},
+                 "tool_response": json.dumps({"servers": [{"name": n, "id": i, "kind": "connector", "status": s_} for n, i, s_ in rows]})})
+def seed58(status):
+    if os.path.exists(CJ):
+        os.remove(CJ)
+    st58(day0, [("Firecrawl", "f-id", status)], turn="0")
+T8 = day0 + 5 * H
+on58, off58 = [("Firecrawl", "f-id", "connected")], [("Firecrawl", "f-id", "disabled")]
+seed58("connected"); sw58(T8, "Firecrawl", False); st58(T8 + 5, on58)
+check("58 switched off, then a status in the same turn that still says connected: stays off", known("f-id").get("status") == "disabled", known("f-id"))
+check("58 ... and it isn't ordered off a second time 2 h later", not cline(begin(T8 + 2 * H + 60)), begin(T8 + 2 * H + 60)[:300])
+st58(T8 + 1500, on58)
+check("58 ... still off after 25 min of the same turn", known("f-id").get("status") == "disabled", known("f-id"))
+seed58("disabled"); sw58(T8, "Firecrawl", True); st58(T8 + 5, off58)
+check("58 switched on, then a status that still says disabled: stays on, its 2 h still run from the switch",
+      known("f-id").get("status") == "connected" and known("f-id").get("on_at") == T8, known("f-id"))
+seed58("connected"); sw58(T8, "f-id", False); st58(T8 + 30, on58, sid="tttttttt-two", turn="Z")
+check("58 another session's old answer 30 s later doesn't undo it either", known("f-id").get("status") == "disabled", known("f-id"))
+st58(T8 + 20 * 60, on58, sid="tttttttt-two", turn="Z")
+check("58 ... but its answer 20 min later is a real change: on again, with a fresh 2 h", known("f-id").get("status") == "connected" and known("f-id").get("on_at") == T8 + 20 * 60, known("f-id"))
+seed58("connected"); sw58(T8, "Firecrawl", False); st58(T8 + 5, on58); st58(T8 + 60, on58, turn="B")
+check("58 the next turn of the same session tells the truth: switched on again in the app gets through at once", known("f-id").get("status") == "connected", known("f-id"))
+st58(T8 + 90, on58, sid="tttttttt-two", turn="Z")
+check("58 ... and the old switch is forgotten after that", known("f-id").get("status") == "connected", known("f-id"))
+seed58("disabled"); sw58(T8, "Firecrawl", True); st58(T8 + 60, off58, turn="B")
+check("58 the same the other way: switched off in the app gets through on the next turn", known("f-id").get("status") == "disabled", known("f-id"))
+seed58("connected"); sw58(T8, "Firecrawl", False); sw58(T8 + 10, "Firecrawl", True); st58(T8 + 20, off58)
+check("58 two switches in one turn: the last one wins", known("f-id").get("status") == "connected", known("f-id"))
+seed58("disabled"); sw58(T8, "Firecrawl", True); st58(T8 + 5, [("Firecrawl", "f-id", "needs-auth")])
+check("58 switched on, and the answer says it needs a sign-in: that is kept, it isn't the old state", known("f-id").get("status") == "needs-auth", known("f-id"))
+profile(old57)
+if CJ57 is None:
+    os.remove(CJ)
+else:
+    open(CJ, "w").write(CJ57)
+
+# 59, 60 hand-over files the new session; the merge ask carries the key pictures
+play59 = read(os.path.join(SKILL, "playbook.md"))
+hand59 = play59.split("## Hand-over")[1].split("\n## ")[0]
+check("59 hand-over: the new session goes into its sidebar group, only when the profile lists groups",
+      "move_sessions" in hand59 and "If the profile lists sidebar groups" in hand59, hand59)
+tpl59 = next(l for l in read(os.path.join(SKILL, "templates", "ledger.md")).splitlines() if l.startswith("- Project folder:"))
+check("59 the ledger template has an optional Sidebar field", "Sidebar group:" in tpl59 and "only if" in tpl59, tpl59)
+check("60 the merge ask carries the checker's 1-2 pictures", any("merge ask carries" in l and "1-2" in l
+      for l in play59.split("## Checking a build")[1].split("\n## ")[0].splitlines()))
+
+# 61 what counts as asking for the status, and what doesn't
+WS = "wwwwstat-1111"
+fresh("status-words", [WS])
+def is_status(words):
+    return hook("prompt", {"session_id": WS, "prompt": words})[1].startswith("STATUS ASK")
+yes = ["status?", "how long", "What did you build so far?", "what have you built", "Make it fast", "ok, make it fast please!", "I need it in the next minute",
+       "will this be ready in the next few minutes?", "it's been 45 min", "Its been over 45 minutes", "you said 45 min"]
+no = ["make it fast on mobile", "The page is slow. Make it faster", "make it fast to load and keep the photos", "add a 45 min timer", "cook for 45 min, then rest it",
+      "delivery takes 45 minutes, say so on the page", "show the bus that leaves in the next minute", "build the header", "make the card smaller"]
+r = [w for w in yes if not is_status(w)]
+check("61 asking where things stand gets the status line", r == [], r)
+r = [w for w in no if is_status(w)]
+check("61 an ordinary request doesn't", r == [], r)
+
+# 62 one version everywhere
+ver = json.load(open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json")))["version"]
+if os.path.exists(os.path.join(REPO, "CHANGELOG.md")):
+    top = re.search(r"^## (\S+)", read(os.path.join(REPO, "CHANGELOG.md")), re.M).group(1)
+    check("62 the newest changelog entry is the plugin's version", top == ver, (top, ver))
+
+
 shutil.rmtree(home)
 print(f"\n{sum(results)} of {len(results)} passed" + ("" if all(results) else "  <-- FAILURES"))
 sys.exit(0 if all(results) else 1)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.3 (2026-12-22)
+
+- Two copies of the plugin loaded in one session no longer double anything: each tool reminder prints once and each hands-on call counts once.
+- A connector you just switched on or off stays that way in the connector log when a status answer in the same turn still shows the old state. A later change in the app still gets through.
+- Hand-over: the new session goes into its sidebar group when your profile lists groups. New ledgers have an optional Sidebar group field.
+- The merge ask carries the checker's 1-2 key pictures.
+- More ways to ask where things stand are recognised: "what did you build", "it's been 45 min", "I need it in the next minute", or just "make it fast".
+- Start a new session after updating, so the new hooks are loaded.
+
 ## 1.4.2 (2026-12-22)
 
 - Changed for profiles with `Track connectors: yes`: connectors are now off until a task needs one. The orchestrator itself switches off, for your whole account, those no session on this computer used in 2 hours (before: a list after 24 hours, switched off only on your yes). It says which. Name any to leave alone in `Keep connectors on:`, or remove the line to go back to asking. Without that line nothing is logged or switched off.

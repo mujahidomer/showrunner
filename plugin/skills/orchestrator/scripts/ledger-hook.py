@@ -142,8 +142,11 @@ SOURCES_CAP = 2500         # sources.md entries printed after the ledger (newest
 PREVIEW_PX = 1600          # pictures larger than this (longest side) are read as a downscaled copy
 TAIL_BYTES = 4 * 1024 * 1024  # how much of the transcript the SendUserFile check reads
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
-STATUS_ASK = re.compile(r"\b(status|how much longer|how long|when ready|eta|"
-                        r"where are we)\b", re.I)
+STATUS_ASK = re.compile(
+    r"\b(?:status|how much longer|how long|when ready|eta|where are we|what (?:did|have) you (?:build|built))\b"
+    r"|\b(?:ready|done|finish(?:ed)?|(?:need|want|have|see) (?:it|this|that))\b[^.?!\n]{0,40}\bnext (?:few )?minutes?\b"
+    r"|\b(?:it['\u2019]?s been|it has been|you said) (?:over |about |almost |more than )?\d+ ?(?:min(?:ute)?s?|h(?:ou)?rs?)\b"
+    r"|\A\W*(?:(?:ok|okay|please|just)\W+)*make it fast(?:\W+please)?\W*\Z", re.I)  # alone: "make it fast on mobile" is work
 STATUS_LINE = ("STATUS ASK: first line = each working helper's real state right now (list_events or its files), "
                "then a clock time: its expect time or the real pace so far. Never the time box.")
 OVERDUE_EVERY = 30 * 60    # the prompt hook repeats an OVERDUE line at most every 30 minutes
@@ -163,6 +166,7 @@ PAGE_NOTE_CAP = 700
 # Connector use across all sessions (connector switches are account-wide)
 CONN_IDLE = 2 * 3600       # off by default: a connector unused this long is to be switched off now
 CONN_THROTTLE = 60         # a server's use is written at most once a minute per session
+CONN_SETTLE = 600          # a switch applies at the end of its turn: other sessions may read the old state this long
 CONN_CORE = {"claude in chrome", "claude-artifacts"}  # never suggested for switching off
 CONN_LINE_CAP = 250
 CONN_HEAD = ("CONNECTORS: switch off now unless this turn needs it (account-wide, say which; "
@@ -533,13 +537,14 @@ def find_hits(data, start=False, local=False):
 
 
 CLAIM = {}  # the dedupe marker this call won; main() marks it done after printing, or removes it on a crash
+PREVIEW_WAIT = 8.5     # ... and while the winner makes a downscaled picture (at most 8 s)
 WAIT_FOR_WINNER = 2.0  # how long a doubled call waits for the winner to print before printing itself
 
 
-def winner_failed(mark):
+def winner_failed(mark, wait):
     """A doubled call lost the race: wait for the winner. "gone" when it crashed (it removed its
-    marker), "stuck" when it never finished within WAIT_FOR_WINNER, False when it printed."""
-    end = time.time() + WAIT_FOR_WINNER
+    marker), "stuck" when it never finished within wait seconds, False when it printed."""
+    end = time.time() + wait
     while time.time() < end:
         try:
             if read(mark) == "done":
@@ -550,9 +555,11 @@ def winner_failed(mark):
     return "stuck"
 
 
-def first_call(cmd, data):
-    """False when the identical hook call already ran (the same hook registered twice).
-    Keyed on prompt_id when there is one (window 60 s), otherwise on the input (3 s).
+def first_call(cmd, data, wait=WAIT_FOR_WINNER):
+    """False when the identical hook call already ran (the same hook registered twice, or two
+    copies of the plugin loaded). Keyed on prompt_id when there is one (window 60 s), otherwise on
+    the input (3 s). The tool hooks add the tool call's own id, so every call still counts; without
+    that id two equal calls can't be told from a doubled one, and nothing is held back.
     The marker counts only once the winner has printed: if it crashes, the other call prints.
     Runs only for registered sessions, so other sessions write nothing."""
     if os.environ.get("ORCH_NO_DEDUPE"):
@@ -563,6 +570,11 @@ def first_call(cmd, data):
         key = json.dumps([cmd, data.get("session_id"), data.get("source"), pid or data.get("prompt"),
                           data.get("agent_id"), data.get("trigger")], sort_keys=True, default=str)
         window = 60 if pid else 3
+        if cmd in ("pretool", "posttool"):
+            call = data.get("tool_use_id")
+            if not call:
+                return True
+            key, window = key + str(call), 60
         folder = os.path.join(os.environ.get("TMPDIR") or os.environ.get("TEMP") or "/tmp",
                               f"orch-hook-{getattr(os, 'getuid', lambda: 0)()}")
         os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -578,7 +590,7 @@ def first_call(cmd, data):
                     fresh = time.time() - os.path.getmtime(mark) < window
                 except OSError:
                     continue  # the winner just removed it: claim again
-                failed = winner_failed(mark) if fresh else "old"
+                failed = winner_failed(mark, wait) if fresh else "old"
                 if not failed:
                     return False
                 if failed != "gone":  # an old or stuck marker: clear it and claim again
@@ -1045,12 +1057,14 @@ def cmd_prompt():
     if not hits:
         # a repo-local lead gets only the watchdog's lines (kept outside the repo)
         local = [h for h in find_hits(data, local=True) if h.get("local")]
-        if local:
-            reset_hands(alert_folder(local[0]))
-        news = watchdog_news(alert_folder(local[0])) if local else []
-        if local:
-            print_prompt(news, alert_folder(local[0]), data)
-        return  # nothing to say
+        if not local:
+            return
+        reset_hands(alert_folder(local[0]))
+        if not first_call("prompt", data):
+            return
+        news = watchdog_news(alert_folder(local[0]))
+        print_prompt(news, alert_folder(local[0]), data)
+        return
     reset_hands(hits[0]["folder"])  # a new turn: the lead's hands-on count starts again
     if not first_call("prompt", data):
         return
@@ -1284,7 +1298,7 @@ def cmd_pretool():
         if not path.lower().endswith(IMAGE_EXT) or os.sep + ".previews" + os.sep in path or not os.path.isfile(path):
             return
         dims = image_size(path)
-        if not dims or max(dims) <= PREVIEW_PX:
+        if not dims or max(dims) <= PREVIEW_PX or not first_call("pretool", data, PREVIEW_WAIT):
             return
         prev = preview_for(folder, path)
         if prev:
@@ -1296,7 +1310,7 @@ def cmd_pretool():
     files = inp.get("files") or []
     files = [str(f) for f in (files if isinstance(files, list) else [files])]
     pics = [f for f in files if f.lower().endswith(IMAGE_EXT)]
-    if not pics:
+    if not pics or not first_call("pretool", data):
         return
     missing = opened_in_transcript(str(data.get("transcript_path") or ""), pics, seen_list(folder))
     if missing:
@@ -1434,10 +1448,28 @@ def conn_find(d, want):
     return min(hits, key=lambda k: d["known"][k].get("status") == "disabled", default=None)
 
 
+def conn_switched(entry, status, sid, turn):
+    """The status to believe: a switch wins over an answer that still shows the state before it, for
+    the rest of the turn it was made in and, in other sessions, for CONN_SETTLE. After that, and
+    in the next turn of the session that switched, the answer is a real change."""
+    sw = entry.get("switch")
+    if not isinstance(sw, dict) or (status != "disabled") == bool(sw.get("on")):
+        return status
+    if sw.get("s") == sid and sw.get("turn") and turn:
+        held = sw["turn"] == turn
+    else:
+        held = NOW - float(sw.get("t") or 0) < CONN_SETTLE
+    if held:
+        return "connected" if sw.get("on") else "disabled"
+    entry.pop("switch")
+    return status
+
+
 def conn_update(d, data):
     """Apply one tool call to the use log; True when something changed."""
     tool = str(data.get("tool_name") or "")
     sid = str(data.get("session_id") or "")[:8]
+    turn = str(data.get("prompt_id") or "")
     changed = False
     if tool == "mcp__ccd_connectors__session_connectors_status":
         rows = conn_rows(data.get("tool_response"))
@@ -1448,7 +1480,9 @@ def conn_update(d, data):
                 if not key:
                     continue
                 was = old.get(key) or old.get(conn_find(d, name)) or {}
-                known[key] = {"name": name, "status": str(r.get("status") or "")}
+                known[key] = {"name": name, "status": conn_switched(was, str(r.get("status") or ""), sid, turn)}
+                if was.get("switch"):
+                    known[key]["switch"] = was["switch"]
                 if known[key]["status"] != "disabled":  # seen on for the first time: idle only 2 h from now
                     on_at = NOW if was.get("status", "disabled") == "disabled" else was.get("on_at")
                     if on_at:
@@ -1464,6 +1498,7 @@ def conn_update(d, data):
             key = conn_find(d, want) or want
             entry = d["known"].setdefault(key, {"name": want})
             entry["status"] = "connected" if on else "disabled"
+            entry["switch"] = {"on": on, "t": NOW, "s": sid, "turn": turn}
             if on:  # just turned on: not idle until CONN_IDLE has passed
                 entry["on_at"] = NOW
                 conn_use(d, key, sid)
@@ -1741,12 +1776,22 @@ def page_note(data):
             "add an item for new work). Row and plan item always change together.")
 
 
+def may_remind(data):
+    """Can this tool call earn a reminder at all? Looks at the call only, so the rest costs nothing."""
+    tool = str(data.get("tool_name") or "")
+    if PAGE_WRITE.match(tool):
+        return True  # a helper's step times are checked too
+    return not data.get("agent_id") and (tool in PAGE_STARTS or is_hands_on(tool, data.get("tool_input") or {}))
+
+
 def cmd_posttool():
     data = hook_input()
     try:
         log_connector_use(data)
     except Exception:
         pass
+    if not may_remind(data) or not find_hits(data, local=True) or not first_call("posttool", data):
+        return  # a second copy of the hooks neither counts this call again nor repeats the reminder
     notes = [count_hands(data)[:300]]
     try:
         notes.append(page_note(data)[:PAGE_NOTE_CAP])

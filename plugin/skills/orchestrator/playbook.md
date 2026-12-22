@@ -7,7 +7,7 @@ Read the matching section before you start one of these. The every-turn rules ar
 1. Route first (`SKILL.md` *Session routing*). If an orchestrator or session for this piece exists, continue there and stop.
 2. Pick a slug `<project>-<piece>` (e.g. `shop-checkout`) and a title `<Piece> orchestrator`; `set_session_title` on `self` if you have that tool.
 3. `python3 -I $S/scripts/ledger-hook.py init <slug> "<Piece>"` creates `ledger.md`, `notes.md`, `sources.md` and `archive.md` and registers this session, so the ledger is still found after `/clear` or a resume. It also prints the profile, if there is one. One session runs one ledger; `--move` switches it.
-4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work. Otherwise leave the session where it is.
+4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work and note it in the ledger's Setup. Otherwise leave the session where it is.
 5. One look at the plugin and local servers that load here (`session_connectors_status` if you have it, the rows that aren't connectors). One with a claude.ai twin: use the twin and propose hiding the local copy. With `Track connectors: yes`, one unused for 30 days (`ledger-hook.py connectors` prints last use and since when it logs; a younger log proves nothing): propose hiding it here. One ask for all; on a yes add `{"serverName": "<name>"}` to `deniedMcpServers` in the project's `.claude/settings.json`. It works from the next new chat.
 6. Make its What's running page (next section, *Make the page*), open it beside the chat before you start the work and give the user the link once, unless the profile turns it off or this session has no artifact tools.
 7. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
@@ -86,7 +86,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 - The lead's own look comes first, in the turn the build reports, before showing or deploying (`SKILL.md` rule 5): open the after-picture of every spot the user named and write one line per spot, fixed or not, from the picture. Opening is not judging: repeating a helper's "every page reads and works" lets faults through that are plain in the picture.
 - A mobile pass designs each section for the phone (recompose, cut, reorder); it does not shrink the desktop layout. "Fits, no overflow" is not a pass: a section that makes sense on desktop because everything is in view at once can lose its context on a phone.
 - Proportionate to the change. A brand-new design: a background check by `runner` while the orchestrator carries on; how it checks is in the runner's agent file. A no-board change: a quick check against the pattern it copies or the user's description, at the widths and states the change touches. A tiny fix (text, one value, one line): the builder's own screenshot, which the lead opens; no separate checker.
-- The checker reports the differences in text and attaches at most the 1-2 pictures that matter; the rest stay as files. Extras built but not in the design are removed or shown for a pick.
+- The checker reports the differences in text and attaches at most the 1-2 pictures that matter; the rest stay as files. The orchestrator opens those plus the after-picture of every spot the user named, and the merge ask carries the 1-2. Extras built but not in the design are removed or shown for a pick.
 - One bug the user points out means the same check on every board and screen.
 - The check is against the `sources.md` case, not the brief: "does the exact case now work?" comes first in the checker's report. A builder's question answered "keep as is" is re-read against that case before the build is shown.
 
@@ -135,7 +135,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 1. Bring the ledger current; Now says what you were about to do. `detach_session` every live sub-session and write its id into Sessions.
 2. `start_session` with `"user_asked"`, `"fresh"`, title `<Piece> orchestrator (n+1)`, prompt `/orchestrator resume <slug>`.
-3. The new session runs `python3 -I $S/scripts/ledger-hook.py init <slug>` (registers it, prints the ledger and unsaved messages) and `detach_session self`. It keeps the ledger's What's running page and never makes a second one. It messages the live sessions so they report to it, then archives the old orchestrator.
+3. The new session runs `python3 -I $S/scripts/ledger-hook.py init <slug>` (registers it, prints the ledger and unsaved messages) and `detach_session self`. If the profile lists sidebar groups, it also runs `move_sessions` with `["self"]` into the ledger's Sidebar group (none noted: the one the profile names for this work). It keeps the ledger's What's running page and never makes a second one. It messages the live sessions so they report to it, then archives the old orchestrator.
 4. Give the user the link in one line. A report that still reaches the old one is copied into the ledger.
 
 ## Project ledgers

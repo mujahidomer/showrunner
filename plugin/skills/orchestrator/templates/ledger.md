@@ -6,7 +6,7 @@ Orchestrator ledger. Rules: the `orchestrator` skill (its `SKILL.md`). Short: ab
 ## Setup
 - Status: active · Started: {{DATE}} · Pruned: {{DATE}}
 - Orchestrator sessions: {{ORCH_LINK}}
-- Project folder: {{CWD}} · Connectors: <none yet>
+- Project folder: {{CWD}} · Sidebar group: <only if the profile lists groups> · Connectors: <none yet>
 - What's running page: <none yet; when made: link · slug: uuid (playbook *What's running page*)>
 - Notes (paths, how-tos, read when needed): notes.md next to this file
 
