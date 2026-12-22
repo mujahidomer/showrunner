@@ -1,6 +1,13 @@
 # Showrunner for Claude Code
 
-One Claude Code session (the *orchestrator*) runs a long piece of work: it plans, briefs helpers, checks what they return and tells you what needs you. It keeps a short ledger on disk, so nothing is lost when the conversation is compacted.
+You talk to one Claude Code chat. It plans the work, hands the jobs to helpers, checks what they return and tells you what needs you. It keeps a short file on your computer, the *ledger*, so nothing is lost when the chat is compacted.
+
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png"><img src="docs/images/chat-light.png" width="408" alt="A chat. You type /orchestrator Birthday party and list three jobs. Claude asks you to pick one of two party names while both helpers work, then reports that the party plan is ready, the shopping list page is on step 4 of 4 and the party name still needs your pick."></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/whats-running-dark.png"><img src="docs/images/whats-running-light.png" width="408" alt="The What&#39;s running page at the same moment. Now: Shopping list page, by the Shopping helper, expected at 12:24. Waiting, with a yellow dot: Party name, needs you to pick 1 of 2 names. Next: Invitation. Done today: Party plan."></picture>
+</p>
+
+*The chat, shortened from a small test run that planned a birthday party, and the What's running page that opens beside it. The page is the real one, filled with example data.*
 
 **Who it is for:** people who run work over days or weeks in Claude Code, with several sessions or subagents, and are tired of repeating themselves. For a quick one-off task you don't need it.
 
@@ -23,19 +30,53 @@ Start a new session after installing.
 
 1. Open a session in your project and type `/orchestrator Checkout redesign` (any name for your piece of work).
 2. Say what you want, in your own words. It creates the ledger and starts.
-3. Come back any time. The ledger returns by itself after a compaction, `/clear` or a restart. In a new session: `/orchestrator resume <name>`.
+3. Answer when it asks. Everything that doesn't depend on your answer carries on.
+4. Come back any time. The ledger returns by itself after a compaction, `/clear` or a restart. In a new session: `/orchestrator resume <name>`.
 
 If another plugin also has an `/orchestrator` command, use the full name: `/showrunner:orchestrator`.
 
-**Your preferences (optional).** Create `~/.claude/orchestrators/profile.md` with anything it should always know: your name, tone (for example "ADHD mode"), sidebar groups, which model helpers use. Start from [the example](plugin/skills/orchestrator/templates/profile.md). Without the file you get neutral defaults. Updates never touch it.
+## How it works
+
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/how-it-works-dark.png"><img src="docs/images/how-it-works-light.png" width="600" alt="Diagram. You say what you want to one long chat and hear results and what needs you. The chat plans, hands out jobs and checks the work. Helpers build, design and check, and report back. The chat saves to the ledger, a short file on your computer, and reads it back after a compaction."></picture>
+</p>
+
+- **One chat for each piece of work.** This chat is the *orchestrator*. Small jobs it does itself. Big ones go to helpers.
+- **Helpers do the big jobs.** They are subagents or separate sessions, and they can work at the same time. Their long output stays out of your chat.
+- **The ledger remembers.** It holds what you asked, what is running, what needs you and what you decided. When Claude Code shortens a long chat (a *compaction*), the ledger is printed again and the work carries on.
+- **It asks before the big steps.** It doesn't commit, push, merge, deploy, delete or message people without your yes.
 
 ## The What's running page
 
-Each new orchestrator makes one web page, opens it beside the chat in the Claude desktop app and gives you its link once. It opens again whenever you invoke the skill. Open it on any device where you are signed in to claude.ai. It shows what is running **now** (with the latest step), what is **waiting** and for what (a yellow dot means it needs you), what is **next**, and what was **done today**. It refreshes by itself every 15 seconds and shows times in your own time zone.
+Each new orchestrator makes one web page, opens it beside the chat in the Claude desktop app and gives you its link once. It opens again whenever you invoke the skill. Open it on any device where you are signed in to claude.ai.
+
+- **Now:** what is running, with the latest step and the expected time. Click a job to see all its steps.
+- **Waiting:** what is on hold, and for what. A yellow dot means it needs you.
+- **Next** and **Done today:** what comes after, and what is finished.
+
+It refreshes by itself every 15 seconds and shows times in your own time zone.
 
 - **Private to you.** Claude publishes the page in your own claude.ai account and only you can open it, unless you share it. Your job titles, short status lines and steps are stored there.
 - **It needs Claude's artifact tools** (`claude-artifacts`). If a session doesn't have them, for example in a terminal or on some plans, Claude says so once and works without the page.
 - **Turn it off** with one line in `~/.claude/orchestrators/profile.md`: `What's running page: off`.
+
+## Your own rules
+
+<p align="center">
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/your-rules-dark.png"><img src="docs/images/your-rules-light.png" width="600" alt="Diagram. The Showrunner plugin is the same for everyone and updates replace it. Sam&#39;s computer and Alex&#39;s computer each have their own profile.md with their own name, tone and helper model."></picture>
+</p>
+
+Everyone keeps their own rules, in one file on their own computer: `~/.claude/orchestrators/profile.md`. It is optional. Updates never touch it, and without it you get neutral defaults.
+
+Write in it anything Claude should always know: your name, tone (for example "ADHD mode"), sidebar groups, which model helpers use.
+
+```
+- Call me: Sam
+- Tone: ADHD mode
+- Helper model: opus
+```
+
+Start from [the example](plugin/skills/orchestrator/templates/profile.md). Your rules win over the plugin's defaults. Don't edit the plugin itself: the next update would overwrite it.
 
 ## Updates
 
@@ -60,7 +101,7 @@ In a session that is not an orchestrator they print nothing and save nothing. Th
 | Claude uses a tool | Counts its own hands-on steps and reminds it to use a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time) |
 | Claude finishes a reply | If a job on the What's running page changed and its plan line didn't, asks Claude once to fix that before it stops. Otherwise nothing |
 
-- **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; the start of a session's transcript after `/clear` or a resume, to find its ledger again.
+- **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; a session's transcript, for two things: its start after `/clear` or a resume, to find the ledger again, and its latest part when Claude sends you a picture, to see whether Claude opened that picture.
 - **Writes:** `~/.claude/orchestrators/` (or `$ORCH_HOME`), and small temporary files in your system's temp folder. Nothing in your projects.
 - **Sends:** the hooks send nothing. No network, no telemetry. The What's running page is written by Claude with its own artifact tools, not by the hooks. What the hooks print becomes part of your Claude conversation, like anything else you type there.
 - **Private data:** `inbox.md` holds your messages word for word. Don't paste secrets, and don't share that folder.
@@ -89,4 +130,4 @@ Your ledgers stay. Delete `~/.claude/orchestrators/` yourself if you don't want 
 
 `python3 tests/test_hooks.py` runs the tests in a throwaway folder. Each release needs a new `version` in `plugin/.claude-plugin/plugin.json`, the only place it is set.
 
-MIT licence, see [LICENSE](LICENSE). By Mujahid Omer.
+MIT licence, see [LICENSE](LICENSE).
