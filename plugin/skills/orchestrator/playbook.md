@@ -8,7 +8,7 @@ Read the matching section before you start one of these. The every-turn rules ar
 2. Pick a slug `<project>-<piece>` (e.g. `shop-checkout`) and a title `<Piece> orchestrator`; `set_session_title` on `self` if you have that tool.
 3. `python3 -I $S/scripts/ledger-hook.py init <slug> "<Piece>"` creates `ledger.md`, `notes.md`, `sources.md` and `archive.md` and registers this session, so the ledger is still found after `/clear` or a resume. It also prints the profile, if there is one. One session runs one ledger; `--move` switches it.
 4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work. Otherwise leave the session where it is.
-5. Make its What's running page (next section, *Make the page*) and give the user the link once, unless the profile turns it off or this session has no artifact tools.
+5. Make its What's running page (next section, *Make the page*), open it beside the chat before you start the work and give the user the link once, unless the profile turns it off or this session has no artifact tools.
 6. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
 7. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
 8. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
@@ -17,7 +17,7 @@ Read the matching section before you start one of these. The every-turn rules ar
 
 One private page per orchestrator that shows the user what is running, waiting, next and done today, from `$S/templates/whats-running.html`. The page refreshes itself every 15 s from its own database: you only write documents, never publish it again. It shows every time in the viewer's own time zone.
 
-**Whether to make one.** The ledger's Setup line is the only source: `- What's running page: <link> · slug: <uuid>`. If it is there, use it and never make another (after a compaction, a resume, a hand-over; the start hook prints it even when Setup is cut). New orchestrator: make it. An older ledger without the line: only when the user asks, or on a resume after one short question ("Want a What's running page for this piece?").
+**Whether to make one.** The ledger's Setup line is the only source: `- What's running page: <link> · slug: <uuid>`. If it is there, use it and never make another (after a compaction, a resume, a hand-over; the start hook prints it even when Setup is cut). New orchestrator: make it. The user invokes the skill on an older ledger without the line: make it, no question. A compaction or a restart by itself is not an invocation: use the line, make and open nothing.
 - `What's running page: off` in the profile: don't make one, don't write to one, don't mention it. The hooks are silent about it too.
 - No `mcp__claude-artifacts__*` tools in this session (a terminal, some plans; `ToolSearch` finds none): say so in one line, put `none (no artifact tools here)` on the Setup line in place of the placeholder, and carry on. Never bring it up again in that session. If the line already names a page, leave the line as it is and skip the writes.
 - A step below fails twice: carry on without the page and say so in one line.
@@ -28,7 +28,9 @@ One private page per orchestrator that shows the user what is running, waiting, 
 3. `publish_files` with `files: [{"as": "index.html", "path": "<scratchpad>/whats-running-page/whats-running.html"}]`, `title: "What's running"`, `icon: "list"`, no `slug` (that makes a new page, private to the user). Keep `slug`, `url` and `version` from the answer.
 4. `declare_capabilities` with that `slug`, `base_version: <version>`, `capabilities: {"db": {"rules": [{"path": "", "read": "view", "write": "admin"}]}}`. Without it the page has no database. Its note about a missing cover picture: ignore it.
 5. At once, not at the end of the turn, put the line in the ledger's Setup in place of the placeholder: `- What's running page: <url> · slug: <slug>`. The hooks read only this line.
-6. First `db_write`: the first plan items and rows. Then give the user the link once.
+6. Open it (*Show the page*), then the first `db_write`: the first plan items and rows. They appear on the open page within 15 s. Give the user the link once.
+
+**Show the page.** Every time the user invokes the skill, on a new or an existing orchestrator, so they see at once that it is running: load `mcp__ccd_view__show_pane` with `ToolSearch` and call it with `pane: "artifact"`. That pane holds only what this session published. If another session made the page, or this session published other pages too, also put the link in your first line, so they open the right one. No such tool, or its answer says the session isn't open in a window (phone, terminal): the link alone, first line. Once per invocation; never reopen it because the user closed it.
 
 **What is in it** (`db_write` to the slug; times are this computer's local time with its offset, from `date +%Y-%m-%dT%H:%M:%S%z`):
 - `plan/<nn>`: `{n, text, now, status, job, done_at}`. `text` = title of 2 to 4 words, `now` = one short line, `job` = its row's id. `status`: `working` (Now), `needs` (Waiting, "Needs you"), `waiting` or `blocked` (Waiting), `todo` (Next), `done` with `done_at` (Done today).

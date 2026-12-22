@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (2026-12-22)
+
+- The What's running page now opens by itself beside the chat every time you invoke the skill, so you see at once that the orchestrator is running. Where Claude can't open it (a phone or a terminal), you get the link in the first line.
+- Invoking the skill on an orchestrator that has no page yet makes one. `What's running page: off` in your profile still turns it off.
+
 ## 1.4.0 (2026-12-22)
 
 New: the What's running page.

@@ -31,7 +31,7 @@ If another plugin also has an `/orchestrator` command, use the full name: `/show
 
 ## The What's running page
 
-Each new orchestrator makes one web page and gives you its link once. Open it on any device where you are signed in to claude.ai. It shows what is running **now** (with the latest step), what is **waiting** and for what (a yellow dot means it needs you), what is **next**, and what was **done today**. It refreshes by itself every 15 seconds and shows times in your own time zone.
+Each new orchestrator makes one web page, opens it beside the chat in the Claude desktop app and gives you its link once. It opens again whenever you invoke the skill. Open it on any device where you are signed in to claude.ai. It shows what is running **now** (with the latest step), what is **waiting** and for what (a yellow dot means it needs you), what is **next**, and what was **done today**. It refreshes by itself every 15 seconds and shows times in your own time zone.
 
 - **Private to you.** Claude publishes the page in your own claude.ai account and only you can open it, unless you share it. Your job titles, short status lines and steps are stored there.
 - **It needs Claude's artifact tools** (`claude-artifacts`). If a session doesn't have them, for example in a terminal or on some plans, Claude says so once and works without the page.

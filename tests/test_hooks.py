@@ -1499,6 +1499,10 @@ profile(old55)
 check("55 docs: the off line is in the profile template, playbook, SKILL.md and README; no-tools rule in both", all("What's running page: off" in t for t in (play55, skill55, read(os.path.join(REPO, "README.md"))))
       and "What's running page: on" in read(os.path.join(SKILL, "templates", "profile.md")) and "no artifact tools" in skill55 and "no artifact tools here" in play55)
 
+check("56 22 Dec: the page shows by itself every time the skill is invoked (SKILL.md and playbook), with the link as the fallback",
+      "mcp__ccd_view__show_pane" in skill55.split("## Sub-sessions")[0] and "Show the page" in play55 and 'pane: "artifact"' in play55
+      and "is not an invocation" in play55 and "the link alone, first line" in play55)
+
 
 shutil.rmtree(home)
 print(f"\n{sum(results)} of {len(results)} passed" + ("" if all(results) else "  <-- FAILURES"))
