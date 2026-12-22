@@ -1,0 +1,21 @@
+{
+  "name": "showrunner",
+  "version": "1.3.0",
+  "description": "Run one long piece of work from one Claude Code session: it plans, briefs helpers, checks their work and keeps a ledger that survives compaction.",
+  "author": {
+    "name": "Mujahid Omer"
+  },
+  "homepage": "https://github.com/mujahidomer/showrunner",
+  "repository": "https://github.com/mujahidomer/showrunner",
+  "license": "MIT",
+  "keywords": [
+    "orchestrator",
+    "subagents",
+    "ledger",
+    "memory",
+    "workflow"
+  ],
+  "network": {
+    "hosts": []
+  }
+}

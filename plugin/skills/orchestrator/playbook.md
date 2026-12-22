@@ -1,0 +1,138 @@
+# Playbook: situations that come up now and then
+
+Read the matching section before you start one of these. The every-turn rules are in `SKILL.md`. The user's profile and a project's own docs win where they say more.
+
+## Start a new orchestrator
+
+1. Route first (`SKILL.md` *Session routing*). If an orchestrator or session for this piece exists, continue there and stop.
+2. Pick a slug `<project>-<piece>` (e.g. `shop-checkout`) and a title `<Piece> orchestrator`; `set_session_title` on `self` if you have that tool.
+3. `python3 -I $S/scripts/ledger-hook.py init <slug> "<Piece>"` creates `ledger.md`, `notes.md`, `sources.md` and `archive.md` and registers this session, so the ledger is still found after `/clear` or a resume. It also prints the profile, if there is one. One session runs one ledger; `--move` switches it.
+4. If the profile lists sidebar groups, `move_sessions` with `["self"]` into the one it names for this work. Otherwise leave the session where it is.
+5. Start the work. Fill in Goal, Setup and Asks (one short line each) in the end-of-turn edit, then say in at most 3 lines: the ledger path and the first thing started.
+6. Not in the project's root folder (project settings and agents load only from the root)? Carry on, and brief helpers with the root path.
+7. Compaction is fine: the ledger carries the memory. A working session that keeps compacting: tell the user.
+
+## The profile
+
+`~/.claude/orchestrators/profile.md` is one optional text file the user owns. The plugin never creates or changes it by itself; an example is in `$S/templates/profile.md`. Offer to write one only when the user states a lasting preference.
+
+- Free text: name to use, tone, sidebar groups, connector preferences, helper model, standing permissions. Keep it under about 2,000 characters; the start hook prints it after every compaction.
+- `## For helpers`: at most 800 characters, given to every helper.
+- Lines the hooks themselves read, all off unless present: `Track connectors: yes`, `Keep connectors on: A, B`, `Helper rules in all app sessions: yes`, `Project ledger hint: yes`, `Watch folders: ~/code`. The comment at the top of `scripts/ledger-hook.py` explains each.
+
+## Building: with a board or straight away
+
+- When to draw and when to build at once: `SKILL.md` rule 4. A design round for a small change wastes the user's time, and new options for something that only needed improving tend to come back heavier and worse.
+- Building from a mock: build from the mock straight away. Afterwards, save a numbered list of every difference from the live page, on every screen, and show the top 5 that change what the user sees with a link to the full list, so they can say which to change back; nothing waits on them. Never swap production copy silently: that list is how it stays visible.
+- After a board round, save the pick as the approved reference before the build starts, in the project's approved folder, so the checker has something to compare with.
+- The brief lists the picks as "do NOT change". Reject a report that says it folded, moved or merged a pick.
+- Build on real replies and real data, on a copy. Never guess a data shape.
+
+## Design rounds
+
+- Start a redesign from references (live sites, whatever reference tools the user has) and cite the links. Draw one recommended version. A redesign needs a real layout idea, not only restyled spacing. When options are asked for: distinct layout directions, 3 unless a number is given, at most 5.
+- Evolve the current design, don't replace it. A rejected version is changed from the user's words; never answer a rejection with a new board of options.
+- When there are options: the same question in the same scene, drawn as parts that can be swapped, because people mix them.
+- A page review covers every section, not only the hero.
+- Publish each round to the project's design home (its canvas or design file), if it has one, newest round first, earlier rounds kept. If that home is shared with other people, republishing it needs the user's yes. The PNG in the chat is the preview they decide from.
+- After many rounds, offer one consolidated set.
+- Print and packaging: render PNGs at true size, plus mock-ups on real product photos, before any canvas board.
+- Reviewing someone else's design: change only what the user named, keep the copy and the call to action, list your improvements separately, and compare the visible text with the original before sending.
+
+## Checking a build
+
+- The lead's own look comes first, in the turn the build reports, before showing or deploying (`SKILL.md` rule 5): open the after-picture of every spot the user named and write one line per spot, fixed or not, from the picture. Opening is not judging: repeating a helper's "every page reads and works" lets faults through that are plain in the picture.
+- A mobile pass designs each section for the phone (recompose, cut, reorder); it does not shrink the desktop layout. "Fits, no overflow" is not a pass: a section that makes sense on desktop because everything is in view at once can lose its context on a phone.
+- Proportionate to the change. A brand-new design: a background check by `runner` while the orchestrator carries on; how it checks is in the runner's agent file. A no-board change: a quick check against the pattern it copies or the user's description, at the widths and states the change touches. A tiny fix (text, one value, one line): the builder's own screenshot, which the lead opens; no separate checker.
+- The checker reports the differences in text and attaches at most the 1-2 pictures that matter; the rest stay as files. Extras built but not in the design are removed or shown for a pick.
+- One bug the user points out means the same check on every board and screen.
+- The check is against the `sources.md` case, not the brief: "does the exact case now work?" comes first in the checker's report. A builder's question answered "keep as is" is re-read against that case before the build is shown.
+
+## Local previews and running apps
+
+- Give a local link the user can open. For phone testing give the LAN address, and check that it hasn't changed. Don't deploy for every change; push only when asked.
+- One server per port. Never restart a server another session owns.
+- Every brief stops what it started and shows that nothing is left running. Stray app copies add up and can hang the computer.
+- No real-mouse or full-screen automation while the user may be at the computer. Use a headless browser instead. If a session starts one, stop it in that turn.
+- Run only the tests a change needs; run the full suite once before a commit or PR. No typecheck for a CSS-only edit.
+
+## Releases
+
+- Know what deploys production, and make sure main equals what is live before merging.
+- Before a release: merge the latest main, typecheck, test, clean build, preview, smoke-test. The user promotes.
+- One worker commits, in logical chunks, only finished changes: no secrets, no `.orig` or build files, no very large images. One feature per commit.
+- Several branches: trial-merge them in a scratch worktree and run the check on the result before main moves.
+
+## Meetings
+
+- Read the recorder's write-up, then the full transcript (write-ups miss items), then the user's own notes on who does what.
+- Each problem raised goes into `sources.md` as the speaker's exact words with the time, plus the case that must work ("typed another address; the pin stayed on the first one"), before any summary or brief. A transcript helper is briefed to return quotes, never a short paraphrase: a paraphrase can flip the meaning, and then the build fixes the opposite.
+- Clear direction from a meeting is recorded as agreed, not as leaning.
+- Show the to-do list before anything goes onto a tracker.
+
+## Trackers
+
+- If the piece has a tracker, one worker owns it. After each batch: mark what is live as done, add new items with an owner, and report what is pending by owner. Writing to a shared tracker needs the user's yes.
+
+## Incidents
+
+- First a read-only investigation: timeline, root cause, who is affected, manual fixes, proposed fix. Build the fix only after the user's yes.
+
+## Connectors and tools
+
+- Connector switches are account-wide: `set_session_connector_enabled` changes every session and new chat, and an enabled connector's tools arrive the next turn. A denied plugin or server needs a new session; say so.
+- Unused connectors add cost to every session. With `Track connectors: yes` in the profile, the start hook lists the ones no session on this computer used in 24 h; the list says nothing about other computers. Switch off only on a yes, or if the profile allows it, and say which ones. Never one named in `Keep connectors on`.
+
+## Hand-over (only if the user asks for one)
+
+1. Bring the ledger current; Now says what you were about to do. `detach_session` every live sub-session and write its id into Sessions.
+2. `start_session` with `"user_asked"`, `"fresh"`, title `<Piece> orchestrator (n+1)`, prompt `/orchestrator resume <slug>`.
+3. The new session runs `python3 -I $S/scripts/ledger-hook.py init <slug>` (registers it, prints the ledger and unsaved messages) and `detach_session self`. It messages the live sessions so they report to it, then archives the old orchestrator.
+4. Give the user the link in one line. A report that still reaches the old one is copied into the ledger.
+
+## Project ledgers
+
+A project can keep its own ledger at `docs/dev/ledger.md`. If one of its first lines is `<!-- orchestrator-sessions: <id> -->` with this session's id, the hooks print it at start, and never write in the project. If the project's own hook already prints it, only the header is printed. Keep it under 10,000 characters: longer hook output is cut to a preview. To move to per-piece ledgers, split the open work with `init`, then remove the project hook on the user's yes.
+
+## Outside the desktop app
+
+- **Terminal:** the ledger, hooks and helpers work; the session, sidebar, connector and keep-awake tools don't exist. Use subagents instead of sub-sessions and skip routing.
+- **A chat on the phone or the web:** no hooks, scripts or helpers. Keep the same rules by hand: the ledger as a file or artifact in that conversation, one line per ask, updated at the end of each turn, and never "done" before you checked the result.
+- **A machine with no lasting home folder** (a cloud session): set `ORCH_HOME` to a folder that lasts.
+
+## ETAs, stalls and wake-ups
+
+- Agents work far faster than human-sized boxes suggest. Each brief has `Expected: N min` from the pace table in `templates/brief.md`. The Sessions line says `expect HH:MM` (start + Expected) and that is the ETA. The time box is a stop rule, never shown to the user.
+- OVERDUE = expect + 10 min. The prompt hook prints it on any prompt, task notices included. After starting a helper, arm one wake-up: Bash `run_in_background` with `python3 -I $S/scripts/ledger-hook.py late <slug> --after <Expected + 10>` (minutes; it sleeps, then prints). When it exits, the app wakes the lead with its output. The timer dies when the session or app quits, and does not run while the computer sleeps.
+- Helpers never wait on a question: restart what they started once, or report blocked at once. Screenshot captures: check memory first, 90 s cap each, close what they open.
+- Keep-awake: `mcp__ccd_host__request_keep_awake` with `until: "session_idle"` holds while the session has a turn or background task, so battery is used only while helpers run. A closed lid still sleeps.
+
+## Stall watchdog (optional, macOS only, never installed by the plugin)
+
+What it does: `scripts/watchdog.py`, plain Python, no model calls, no network. It reads every ledger and, once per item, shows a macOS notification when a helper is more than 10 min late or something has waited on the user for 2 h. It adds a `[watchdog]` line to that ledger's inbox, which the lead sees on its next turn. Only Sessions lines with `working · expect HH:MM` are watched.
+
+Set it up only when the user asks for it (it is a background job on their computer):
+
+1. Copy `scripts/watchdog.py` and `scripts/ledger-hook.py` to `~/.claude/orchestrators/.watchdog/bin/`. The plugin's own folder changes with every update, so the job must not point there. Repeat this copy after an update.
+2. Write `~/Library/LaunchAgents/com.orchestrator.watchdog.plist`, with the user's full home path in place of `HOME`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.orchestrator.watchdog</string>
+  <key>ProgramArguments</key><array>
+    <string>/usr/bin/python3</string><string>-I</string>
+    <string>HOME/.claude/orchestrators/.watchdog/bin/watchdog.py</string>
+  </array>
+  <key>StartInterval</key><integer>600</integer>
+</dict></plist>
+```
+
+3. On: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.orchestrator.watchdog.plist`. Off: `launchctl bootout gui/$(id -u)/com.orchestrator.watchdog`, then delete the plist. Log and state: `~/.claude/orchestrators/.watchdog/`.
+
+## Handoffs and backlog
+
+- **Handoffs.** When a helper or session finishes, add one short block under `## Handoffs` in `notes.md`: job name and date, then its exact names: branch, PR, changed files, functions, endpoints, data shapes, caveats. Copy them from the report's line 4; never retype from memory. About 5 lines each; drop a block once its work is merged and nothing depends on it. Every brief that depends on that job pastes the block word for word in its `From <job>:` field.
+- **Backlog.** Every brief says "Do only this task"; helpers list anything else they notice under Out of scope (report line 5). File each item as one line under `## Backlog` in `notes.md` (date, item, where seen). Offer new ones as one question; start one only on a yes. Drop the declined ones.
+- **Finish signal.** For each session started on this computer: `SendMessage` `{to, notify_when_idle: true}` with no message. The notice is one-shot. On it, read `list_events` (limit about 10) before calling the job done: an idle session may be waiting on a question. Subagents report through their task notification.

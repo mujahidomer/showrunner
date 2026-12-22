@@ -1,0 +1,16 @@
+<!-- Example. Copy to ~/.claude/orchestrators/profile.md and keep only what you want.
+Everything is optional. Comments like this one are ignored. -->
+# My orchestrator profile
+
+- Call me: Sam
+- Tone: ADHD mode
+- Sidebar groups: ~/code/shop -> "Shop"; everything else stays ungrouped
+- Helper model: opus
+- Merged branches and their worktrees may be removed without asking
+
+Options for the hooks (all off unless listed):
+- Track connectors: yes
+- Keep connectors on: Slack
+
+## For helpers
+- Screens are checked at 390, 1440 and 1920.

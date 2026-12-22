@@ -1,0 +1,14 @@
+{
+  "name": "mujahidomer",
+  "owner": {
+    "name": "Mujahid Omer"
+  },
+  "description": "Plugins for Claude Code by Mujahid Omer.",
+  "plugins": [
+    {
+      "name": "showrunner",
+      "source": "./plugin",
+      "description": "Run one long piece of work from one Claude Code session: it plans, briefs helpers, checks their work and keeps a ledger that survives compaction."
+    }
+  ]
+}

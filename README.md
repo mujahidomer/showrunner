@@ -1,0 +1,83 @@
+# Showrunner for Claude Code
+
+One Claude Code session (the *orchestrator*) runs a long piece of work: it plans, briefs helpers, checks what they return and tells you what needs you. It keeps a short ledger on disk, so nothing is lost when the conversation is compacted.
+
+**Who it is for:** people who run work over days or weeks in Claude Code, with several sessions or subagents, and are tired of repeating themselves. For a quick one-off task you don't need it.
+
+## Install
+
+In a terminal:
+
+```
+claude plugin marketplace add mujahidomer/showrunner
+claude plugin install showrunner@mujahidomer
+```
+
+On claude.ai: Plugins > Add > Add marketplace > `mujahidomer/showrunner`.
+
+It needs `python3` (3.9 or newer, nothing else to install). On a Mac, `xcode-select --install` provides it. Without it the skill still loads, but the hooks stay silent and the ledger commands fail.
+
+Start a new session after installing.
+
+## First use
+
+1. Open a session in your project and type `/orchestrator Checkout redesign` (any name for your piece of work).
+2. Say what you want, in your own words. It creates the ledger and starts.
+3. Come back any time. The ledger returns by itself after a compaction, `/clear` or a restart. In a new session: `/orchestrator resume <name>`.
+
+If another plugin also has an `/orchestrator` command, use the full name: `/showrunner:orchestrator`.
+
+**Your preferences (optional).** Create `~/.claude/orchestrators/profile.md` with anything it should always know: your name, tone (for example "ADHD mode"), sidebar groups, which model helpers use. Start from [the example](plugin/skills/orchestrator/templates/profile.md). Without the file you get neutral defaults. Updates never touch it.
+
+## Updates
+
+Automatic updates are off by default for marketplaces like this one. Turn them on once: `/plugin` > Marketplaces > select this marketplace > turn on auto-update.
+
+By hand: `/plugin`, then update it there. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+
+## What runs on your computer
+
+**This plugin runs code.** Claude Code shows only a general trust warning when you install, so read this part. The hooks are listed in [plugin/hooks/hooks.json](plugin/hooks/hooks.json). They run [one Python script](plugin/skills/orchestrator/scripts/ledger-hook.py), with your user account.
+
+In a session that is not an orchestrator they print nothing and save nothing. They do start for every session: a small shell check first, and once you have an orchestrator folder, the script reads your ledgers' session lists to see whether this session is in one. In an orchestrator session:
+
+| When | What the hook does |
+|---|---|
+| Session starts, `/clear`, compaction | Prints the ledger, your profile and recent sources for Claude |
+| You send a message | Saves your message to `inbox.md` in plain text; reminds Claude of open asks and late helpers; moves finished items to `archive.md` |
+| Before compaction | Tells the summary what to keep |
+| A helper starts | Gives it the helper rules |
+| Claude reads a picture over 1600 px (macOS) | Makes a smaller copy and reads that one, without a permission prompt for that read |
+| Claude sends you a picture | Refuses if Claude never opened it |
+| Claude uses a tool | Counts its own hands-on steps and reminds it to use a helper |
+
+- **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; the start of a session's transcript after `/clear` or a resume, to find its ledger again.
+- **Writes:** `~/.claude/orchestrators/` (or `$ORCH_HOME`), and small temporary files in your system's temp folder. Nothing in your projects.
+- **Sends:** nothing. No network, no telemetry. What the hooks print becomes part of your Claude conversation, like anything else you type there.
+- **Private data:** `inbox.md` holds your messages word for word. Don't paste secrets, and don't share that folder.
+
+Off unless you switch it on in your profile: a log of which connectors your sessions use, helper rules in all app sessions, and a hint in projects that have a ledger.
+
+**Stall watchdog (optional, macOS only).** A background job that notifies you when a helper is late. The plugin never installs it. [The playbook](plugin/skills/orchestrator/playbook.md) has the steps, or ask your orchestrator to set it up.
+
+## Uninstall
+
+```
+claude plugin uninstall showrunner@mujahidomer
+```
+
+Your ledgers stay. Delete `~/.claude/orchestrators/` yourself if you don't want them. If you set up the watchdog, turn it off first: `launchctl bootout gui/$(id -u)/com.orchestrator.watchdog`, then delete `~/Library/LaunchAgents/com.orchestrator.watchdog.plist`.
+
+## Known limits
+
+- Built for the Claude desktop app's Code tab on macOS. In a terminal, the ledger, hooks and helpers work, but starting and filing sub-sessions does not.
+- Linux: written to work, not tested. Pictures are not made smaller there. Windows: not tested; the hooks need `sh` and `python3`.
+- In cloud sessions the ledger lasts only as long as the machine; set `ORCH_HOME` to a folder that is kept.
+- Don't install two plugins with the same name: only one copy's hooks run.
+- It uses more tokens than a single session, because helpers do their own reading and checking.
+
+## Development
+
+`python3 tests/test_hooks.py` runs the tests in a throwaway folder. Each release needs a new `version` in `plugin/.claude-plugin/plugin.json`, the only place it is set.
+
+MIT licence, see [LICENSE](LICENSE). By Mujahid Omer.
