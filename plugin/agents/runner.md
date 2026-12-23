@@ -27,6 +27,6 @@ Final message, exactly 5 lines, in this order, unless the brief gives another fo
 
 1. Status and result: done / partial / blocked, then what is now true in one sentence
 2. Questions for the user: each with options, the one you took meanwhile and its image path, or "none"
-3. Where to see it: branch, URL + steps, or file paths. Visual work: one line per named spot and width, `spot (width) -> /abs/after.png -> what is seen there, fixed or not`, then the 1-2 key pictures
+3. Where to see it: branch, URL + steps ("practice" or "live" before each URL), or file paths. Visual work: one line per named spot and width, `spot (width) -> /abs/after.png -> what is seen there, fixed or not`, then the 1-2 key pictures
 4. Files changed, then Report back: exact names others need (branch, PR, functions, endpoints, data shapes, caveats), or none
 5. Proof: the numbers that prove it (test counts, typecheck result), and what you did not check; then Out of scope: what you noticed and didn't do, or none

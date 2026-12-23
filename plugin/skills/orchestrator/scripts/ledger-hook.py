@@ -18,12 +18,21 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
               Reads never count. It never blocks. It also keeps the "What's running" page honest,
               for the page named on the ledger's Setup line only: after the lead starts a helper or
               session, a reminder to write its row; after a db_write to that page, a warning when a
-              sessions/* row changed without a plan/* item, or when a step's time is over 5 minutes
-              off. A subagent shares the lead's session_id but carries an agent_id: its writes only
+              sessions/* row is new or has a new state without a plan/* item, or when a step's time is over 5 minutes
+              off, and after a new or retitled plan line the other open lines, to fold or delete the
+              old ones about the same work (from .plan-copy.json beside the ledger, a local copy of
+              the plan kept from the page's own db_ calls). A subagent shares the lead's session_id but carries an agent_id: its writes only
               get the time check.
-  stop        Stop: when a row of that page changed this turn and no plan item did, hold the end of
-              the turn once (never when stop_hook_active), then start afresh. Without a page line
-              it does nothing; nothing else ever holds a reply.
+  stop        Stop: hold the end of the turn once (never when stop_hook_active) when a row of that
+              page is new or has a new state and no plan item changed, or when the lead wrote a new or retitled
+              plan line and an open one it didn't touch shares a telling word with it (each pair
+              once, ever). Then start afresh. Without a page line it does nothing; nothing else
+              ever holds a reply.
+  wait        Stop and SessionStart (resume), in the background with asyncRewake, macOS and Linux: while
+              a helper is `working · expect HH:MM`, look at the clock and the ledger every 20 s; when one
+              is 10 min late, end with a code that makes run.sh wake the lead (.wait.json beside the
+              ledger remembers what it has said). One per ledger; it leaves when nothing is left to wait
+              for, a newer one starts, or the session ends.
 
 Commands the lead runs:
   init <slug> [title] [--move]   Create ROOT/<slug>/ from the templates (if new) and register
@@ -31,7 +40,7 @@ Commands the lead runs:
               first. For an existing ledger it then prints the ledger.
   find <words...>                List ledgers whose title, goal or asks match any word.
   inbox [n]                      Print the last n saved messages (default 15).
-  late [slug] [--after <min>]    Print OVERDUE lines, or "on time"; --after sleeps first, so it
+  late [slug] [--after <min>]    Print OVERDUE lines, or "on time"; --after waits first, so it
               can run in the background as a wake-up timer.
   connectors [name]              Whether another session used it in the last 2 h; no name: last use
               of every server.
@@ -97,7 +106,8 @@ MSG_CAP = 2000
 INBOX_MAX, INBOX_KEEP = 200, 150
 HEAD_LINES = 10            # the registration line may sit anywhere in these
 HEAD_BYTES = 4096
-NOW = float(os.environ.get("ORCH_TEST_NOW") or time.time())  # tests set the clock
+STARTED = time.time()
+NOW = float(os.environ.get("ORCH_TEST_NOW") or STARTED)  # tests set the clock
 TODAY = time.strftime("%Y-%m-%d", time.localtime(NOW))
 STAMP = "%Y-%m-%d %H:%M:%S"
 # "- 2026-12-14 10:00:00.123 [ab12cd34] | text": the [tag] (first 8 characters of the sending session's id)
@@ -156,6 +166,7 @@ SCREEN_TOOL = re.compile(r"^mcp__(?:Claude_Browser|claude-in-chrome|computer-use
                          r"remote-devices)__|screenshot", re.I)  # tool names only: a command is never searched for the word
 OWN_FILES = re.compile(r"(?:ledger-hook\.py|ctx\.py|watchdog\.py|/\.claude/orchestrators/|docs/dev/(?:ledger|sources)\.md)")
 HANDS_SOFT, HANDS_HARD = 5, 10
+HANDS_WAIT = 1             # seconds to wait for the counter's lock, then count without it
 # The "What's running" page: its line in the ledger's Setup section
 PAGE_LINE = re.compile(r"^- What['\u2019]s running page:[ \t]*(https://\S+).*?\bslug:[ \t]*`?"
                        r"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b.*$", re.M | re.I)
@@ -163,6 +174,45 @@ PAGE_WRITE = re.compile(r"^mcp__.+__db_write$")
 PAGE_STARTS = ("Agent", "Task", "mcp__ccd_session__start_session")
 PAGE_STEP_OFF = 300        # seconds a written step time may be off
 PAGE_NOTE_CAP = 700
+PAGE_READ = re.compile(r"^mcp__.+__db_(list|get|query)$")
+PAGE_EDIT = re.compile(r"^mcp__.+__db_str_replace$")
+# The copy of its plan: a new line is compared with the other open ones
+PLAN_OPEN = ("working", "needs", "waiting", "blocked", "todo")
+PLAN_FIELDS = ("text", "now", "waiting_for", "status")
+PLAN_DAY = 24 * 3600       # from this age on, the note says how old a line is
+PLAN_NOTE_NAMES, PLAN_HOLD_NAMES = 12, 6
+# Words that tell no two lines apart: grammar, time, and the words any plan uses about its work
+PLAN_COMMON = """
+about above across after again against ahead all almost alone along already also although always and another any anyone anything
+are around away back because been before behind being below best better between both but can cannot could did does doing done down
+during each either else enough even ever every everyone everything few first for from full further get gets getting give given gives
+goes going gone good got had half has have having hence her here hers him his how however into its itself just keep keeps kept large
+last later least less let like little long longer look looks lot made main make makes making many may maybe mean means might more most
+much must near need needed needs never new next nobody none not nothing now off often old once one only onto open opened opens other
+others our out over own part parts per plus put puts quite rather ready really right same say says seen set sets shall she should show
+shown shows side since small some someone something soon still such sure take taken takes than that the their them then there these
+they thing things this those though three through till too took toward two under until upon use used uses using very via was way ways
+well went were what when where whether which while who whole whose why will with within without won would yes yet you your yours
+four five six seven eight nine ten twelve second third
+today tomorrow tonight yesterday morning afternoon evening night noon day days week weeks month months year years hour hours minute
+minutes time times date dates monday tuesday wednesday thursday friday saturday sunday january february march april june july
+august september october november december
+add added adding adds agree agreed answer answered answers approval approve approved approves ask asked asking asks begin blocked
+bring build building builds built call called change changed changes changing check checked checking checks choose chosen clean clear
+close closed closes come comes coming complete completed confirm confirmed continue copy cover create created decide decided decision
+decisions deploy deployed draft drafts drop dropped edit edited end ended ending ends expect expected fail failed failing fails final
+find finds fine finish finished finishing finishes fix fixed fixes fixing fold follow follows found handle handled happen happens help
+helper helpers hold holds idea ideas issue issues item items job jobs know known land landed launch launched leave leaves left line
+lines list lists live local match matches meet merge merged merges merging move moved moves moving name named names note notes number
+option options page pages pass passed passes pause paused pending people person pick picked picks place plan planned plans point
+points prepare prepared preview previews problem problems progress project publish published pull push pushed question questions read
+reading ready reason release released releases remain remaining remove removed replace replaced replies reply report reported reports
+request requests rest result results review reviewed reviewing reviews round rounds run running runs save saved screen screens section
+see send sending sends sent session sessions settle settled share shared ship shipped sign start started starting starts state status
+step steps stop stopped talk task tasks team tell test tested testing tests text tidy title told touch tried try trying turn update
+updated updates updating version versions view wait waited waiting waits want wanted wants watch word words work worked working works
+write writes writing written wrong wrote
+"""
 # Connector use across all sessions (connector switches are account-wide)
 CONN_IDLE = 2 * 3600       # off by default: a connector unused this long is to be switched off now
 CONN_THROTTLE = 60         # a server's use is written at most once a minute per session
@@ -221,14 +271,21 @@ def write(path, text, mode=None):
 
 
 class Lock:
-    """An exclusive lock on one orchestrator folder (inbox and ledger tidy writes)."""
+    """An exclusive lock on one orchestrator folder (inbox and ledger tidy writes). soft: when it can't
+    be had within `wait` seconds, carry on without it instead of raising."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, wait=5, soft=False):
         self.path = os.path.join(folder, ".lock")
+        self.wait, self.soft = wait, soft
         self.fh = None
 
     def __enter__(self):
-        self.fh = open(self.path, "a")
+        try:
+            self.fh = open(self.path, "a")
+        except OSError:
+            if self.soft:
+                return self
+            raise
         try:
             import fcntl
         except ImportError:  # Windows: no lock; writes are still atomic
@@ -237,18 +294,21 @@ class Lock:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
-        deadline = time.time() + 5
+        deadline = time.time() + self.wait
         while True:
             try:
                 fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return self
             except BlockingIOError:
                 if time.time() > deadline:
+                    if self.soft:
+                        return self
                     raise
                 time.sleep(0.01)
 
     def __exit__(self, *exc):
-        self.fh.close()  # closing releases the lock
+        if self.fh:
+            self.fh.close()  # closing releases the lock
         return False
 
 
@@ -636,14 +696,13 @@ def open_asks(text):
     return asks
 
 
-def overdue(text):
-    """(title, label) of each Sessions line that is still working past its late time.
-    `expect HH:MM` (start + the brief's Expected) is late GRACE_MIN minutes after it;
-    an older `due HH:MM` is late at that time. A time up to 12 hours ahead counts as not yet
-    late (so 00:20 at 23:50 is not late)."""
+def expects(text, now):
+    """(title, label, due) of each Sessions line that is still working and has a time; due = the moment it
+    counts as late, in seconds. `expect HH:MM` (start + the brief's Expected) is late GRACE_MIN minutes
+    after it; an older `due HH:MM` is late at that time. The line has no date, so the nearest one is
+    meant: at most 12 hours back or ahead (00:20 at 23:50 is not late)."""
     out = []
-    now = time.localtime(NOW)
-    now_min = now.tm_hour * 60 + now.tm_min
+    at = time.localtime(now)
     for line in section(text, "Sessions").splitlines():
         s = line.strip()
         if not re.match(r"(?:[-*+]|\d+[.)])\s+", s) or not re.search(r"\bworking\b", s, re.I) or DONE_TAG.search(s):
@@ -653,12 +712,17 @@ def overdue(text):
             m, grace, word = DUE.search(s), 0, "due"
         if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
             continue
-        late = (now_min - (int(m.group(1)) * 60 + int(m.group(2)) + grace)) % 1440
-        if 0 < late <= 720:
-            t = re.search(r"\[([^\]]+)\]", s)
-            title = t.group(1) if t else re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", s).split(" · ")[0]
-            out.append((title[:TITLE_CAP], f"{word} {int(m.group(1)):02d}:{m.group(2)}"))
+        late = (at.tm_hour * 60 + at.tm_min - (int(m.group(1)) * 60 + int(m.group(2)) + grace)) % 1440
+        late -= 1440 if late > 720 else 0
+        t = re.search(r"\[([^\]]+)\]", s)
+        title = t.group(1) if t else re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", s).split(" · ")[0]
+        out.append((title[:TITLE_CAP], f"{word} {int(m.group(1)):02d}:{m.group(2)}", now - at.tm_sec - late * 60))
     return out
+
+
+def overdue(text):
+    """(title, label) of each Sessions line that is late now, by more than a minute."""
+    return [(title, label) for title, label, due in expects(text, NOW) if NOW - due >= 60]
 
 
 def overdue_line(title, label):
@@ -715,6 +779,8 @@ def from_user(prompt):
         return True  # an image-only message: saved as [image]
     if AUTO_NOTICE.match(text):
         return False
+    if text.startswith("<task-notification>"):  # a hook's wake-up ends with its text in a reminder block
+        text = re.sub(r"(?:\s*<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>)+$", "", text, flags=re.S)
     m = AUTO_TAG.match(text)
     return not (m and text.endswith(f"</{m.group(1)}>"))
 
@@ -1060,12 +1126,15 @@ def cmd_prompt():
         if not local:
             return
         reset_hands(alert_folder(local[0]))
+        wait_busy(alert_folder(local[0]))
         if not first_call("prompt", data):
             return
         news = watchdog_news(alert_folder(local[0]))
         print_prompt(news, alert_folder(local[0]), data)
         return
     reset_hands(hits[0]["folder"])  # a new turn: the lead's hands-on count starts again
+    for h in hits:
+        wait_busy(h["folder"])
     if not first_call("prompt", data):
         return
     prompt = data.get("prompt", "")
@@ -1131,6 +1200,141 @@ def changed_marker(mark, value):
     except OSError:
         pass
     return True
+
+
+WAIT_EVERY = float(os.environ.get("ORCH_TEST_POLL") or 20)  # seconds between two looks of the wake-up
+WAIT_LIFE = 24 * 3600   # a wake-up never lives longer; it normally ends when its last helper is late or done
+WAIT_BUSY = 900         # while a turn runs the lead is awake: hold a wake-up back this long at most
+WAIT_EXIT = 42          # what hooks/run.sh turns into exit 2; Python itself uses 1 and 2 for its own errors
+
+
+def clock():
+    """The real time now. NOW is when this run started (or what a test says), and a run can last hours."""
+    return NOW + time.time() - STARTED
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+def wait_load(folder):
+    """{"owner", "pid", "busy", "due": {helper: when it is late}, "told": [helper]}; broken: empty."""
+    try:
+        d = json.loads(read(os.path.join(folder, ".wait.json")))
+        return {"owner": str(d["owner"]), "pid": int(d["pid"]), "busy": float(d["busy"]),
+                "due": {str(k): float(v) for k, v in d["due"].items()}, "told": [str(k) for k in d["told"]]}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {"owner": "", "pid": 0, "busy": 0.0, "due": {}, "told": []}
+
+
+def wait_save(folder, state):
+    write(os.path.join(folder, ".wait.json"), json.dumps(state), 0o600)
+
+
+def wait_busy(folder):
+    """A prompt came in: the lead is awake. Its ledger is saved at the end of the turn, so until then
+    a helper that has just reported may still look late."""
+    if not os.path.exists(os.path.join(folder, ".wait.json")):
+        return
+    try:
+        with Lock(folder, wait=1):
+            wait_save(folder, dict(wait_load(folder), busy=NOW))
+    except OSError:
+        pass
+
+
+def wait_claim(folder, me, take):
+    """Make this process the ledger's only wake-up. take: also from one that is still running."""
+    os.makedirs(folder, exist_ok=True)
+    with Lock(folder):
+        state = wait_load(folder)
+        if not take and state["pid"] and alive(state["pid"]):
+            import subprocess  # after a restart the number may belong to another program
+            try:
+                if "ledger-hook.py" in subprocess.run(["ps", "-o", "command=", "-p", str(state["pid"])],
+                                                      capture_output=True, text=True, timeout=5).stdout:
+                    return False
+            except (OSError, subprocess.SubprocessError):
+                pass
+        wait_save(folder, dict(state, owner=me, pid=os.getpid(), busy=0.0))
+    return True
+
+
+def wait_look(hit, me):
+    """One look at one ledger: (helpers that are late now and were not named before, is there more to wait for)."""
+    text, folder, now = read(hit["path"]), alert_folder(hit), clock()
+    if not re.search(r"^## Sessions\b", text, re.M):
+        return [], False  # being rewritten, or not a ledger any more
+    with Lock(folder):
+        state = wait_load(folder)
+        if state["owner"] != me:
+            return [], None  # a newer one took over
+        rows = {f"{title}|{label}": (title, label, due) for title, label, due in expects(text, now)}
+        # the first look fixes the moment, so a night with the lid closed can't make 17:05 "not yet"
+        due = {k: state["due"].get(k, row[2]) for k, row in rows.items()}
+        told = [k for k in state["told"] if k in rows]
+        late = [k for k in rows if k not in told and now >= due[k]]
+        if late and now - state["busy"] < WAIT_BUSY:
+            late = []
+        told += late
+        if late:  # the wake-up runs the prompt hook too: it needn't say the same again
+            with open(os.path.join(folder, ".overdue"), "a", encoding="utf-8") as fh:
+                fh.writelines(f"{k.replace(' ', '_')} {now}\n" for k in late)
+        if due != state["due"] or told != state["told"]:
+            wait_save(folder, dict(state, due=due, told=told))
+    return [rows[k][:2] for k in late], len(told) < len(rows)
+
+
+def cmd_wait(parent=0):
+    """The wake-up (a background hook with asyncRewake). While a helper of this lead is at work it looks at
+    the clock and the ledger every WAIT_EVERY seconds, and returns the text that wakes the lead when one
+    is late: once per helper and expect time. It returns "" as soon as there is nothing to wait for."""
+    data = hook_input()
+    if data.get("agent_id") or os.name == "nt":  # Windows can't be asked whether the app is still there
+        return ""
+    resumed = data.get("hook_event_name") == "SessionStart"
+    if resumed:
+        time.sleep(min(3, WAIT_EVERY))  # the start hook may have to register the new session id first
+    me, shell = f"{os.getpid()}-{time.time()}", os.getppid()
+    hits = []
+    for hit in find_hits(data, local=True):
+        try:
+            if expects(read(hit["path"]), NOW) and wait_claim(alert_folder(hit), me, not resumed):
+                hits.append(hit)
+        except OSError:
+            pass
+    empty = {}
+    while hits:
+        late = []
+        for hit in list(hits):
+            try:
+                found, more = wait_look(hit, me)
+            except FileNotFoundError:
+                found, more = [], False
+            except OSError:
+                continue  # the lock was busy: look again next time
+            late += found
+            # an empty look right after a good one may be a file caught while it was being saved
+            empty[hit["path"]] = 0 if more else empty.get(hit["path"], 0) + 1
+            if more is None or empty[hit["path"]] > 1:
+                hits.remove(hit)
+        if late:
+            text = "\n".join(overdue_line(*row) for row in late[:4]) + (f"\n+{len(late) - 4} more late" if len(late) > 4 else "")
+            return (text + "\nThis is your own wake-up, not a message from the user; it comes once per expect time. "
+                    "Afterwards give its Sessions line a new `expect HH:MM` if it goes on, or its new status.")
+        if clock() - NOW > WAIT_LIFE:
+            break
+        if hits:
+            time.sleep(WAIT_EVERY)
+            if os.getppid() != shell or (parent and not alive(parent)):
+                break  # the session has ended
+    return ""
 
 
 def overdue_due(folder, text):
@@ -1367,15 +1571,16 @@ def count_hands(data):
     path = hands_file(alert_folder(hits[0]))
     sid = str(data.get("session_id") or "")
     n = 0
-    try:
-        held = json.loads(read(path))
-        if held.get("sid") == sid:
-            n = int(held.get("n") or 0)
-    except (OSError, ValueError, AttributeError, TypeError):
-        pass
-    n += 1
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    write(path, json.dumps({"sid": sid, "n": n}), 0o600)
+    with Lock(os.path.dirname(path), wait=HANDS_WAIT, soft=True):  # calls sent together must each count
+        try:
+            held = json.loads(read(path))
+            if held.get("sid") == sid:
+                n = int(held.get("n") or 0)
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+        n += 1
+        write(path, json.dumps({"sid": sid, "n": n}), 0o600)
     return hands_message(n)
 
 
@@ -1666,17 +1871,19 @@ def page_off():
 
 
 def page_hits(data):
-    """[(state file, link, slug)] of the ledgers this session leads that have a page."""
+    """[(state file, link, slug, topic)] of the ledgers this session leads that have a page."""
     out = []
     if page_off():
         return out
     for hit in find_hits(data, local=True):
         try:
-            page = page_of(read(hit["path"]))
+            text = read(hit["path"])
+            page = page_of(text)
         except OSError:
             continue
         if page:
-            out.append((os.path.join(alert_folder(hit), ".page-guard.json"), page[0], page[1]))
+            out.append((os.path.join(alert_folder(hit), ".page-guard.json"), page[0], page[1],
+                        " ".join(re.findall(r"^# (.+)", text, re.M)[:1]) + " " + os.path.basename(hit["folder"]).replace("-", " ")))
     return out
 
 
@@ -1732,7 +1939,7 @@ def page_note(data):
         pages = [] if helper else page_hits(data)
         if not pages:
             return ""
-        path, _, slug = pages[0]
+        path, _, slug, _ = pages[0]
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with Lock(os.path.dirname(path)):
             s = page_state(path, str(data.get("session_id") or ""))
@@ -1744,13 +1951,15 @@ def page_note(data):
                 "session, state, doing, expect) and its plan/* item, in this turn. Its brief must tell it to add one step per "
                 "main action: steps/<job>_<nn> {job: row id, text, status done|working|failed, at ISO with offset}; on its report, "
                 "write the steps it skipped. No db_write tool in this session: skip all of this.")
-    if not PAGE_WRITE.match(tool):
+    if not (PAGE_WRITE.match(tool) or PAGE_READ.match(tool) or PAGE_EDIT.match(tool)):
         return ""
     inp = data.get("tool_input") or {}
     to = str(inp.get("slug") or "").strip().rstrip("/")
     page = next((p for p in page_hits(data) if to and (to.lower() == p[2] or to == p[1].rstrip("/"))), None)
     if not page:
         return ""
+    folder, sid = os.path.dirname(page[0]), str(data.get("session_id") or "")
+    os.makedirs(folder, exist_ok=True)
     ops = inp.get("ops") or []
     if isinstance(ops, str):
         try:
@@ -1758,29 +1967,325 @@ def page_note(data):
         except ValueError:
             ops = []
     ops = [o for o in ops if isinstance(o, dict)] if isinstance(ops, list) else []
-    note = step_time_note(ops)
+    note = step_time_note(ops) if PAGE_WRITE.match(tool) else ""
+    paths = [str(o.get("path", "")) for o in ops]
+    touched = []
+    with Lock(folder):  # writes sent together must not lose each other's rows
+        s = page_state(page[0], sid)
+        wrote, new, copy = plan_sync(folder, page[2], tool, dict(inp, ops=ops), data.get("tool_response"))
+        s["touched"] = sorted(set(s.get("touched") or []) | set(wrote))
+        if not helper:  # a helper's lines count as looked after; only the lead's own writes are checked
+            touched = row_sync(folder, page[2], tool, dict(inp, ops=ops), data.get("tool_response"))
+            s["rows"] = sorted(set(s["rows"]) | set(touched))
+            s["plan"] = bool(s.get("plan") or wrote) or any(p.startswith("plan/") for p in paths)
+            s["new"] = sorted((set(s.get("new") or []) | set(new)) & set(copy["items"]))
+            s["wrote"] = bool(s.get("wrote") or paths)
+        if paths or wrote:
+            page_save(page[0], s)
     if helper:
         return note
-    paths = [str(o.get("path", "")) for o in ops]
-    touched = [p.split("/", 1)[1] for p in paths if p.startswith("sessions/")]
-    os.makedirs(os.path.dirname(page[0]), exist_ok=True)
-    with Lock(os.path.dirname(page[0])):  # writes sent together must not lose each other's rows
-        s = page_state(page[0], str(data.get("session_id") or ""))
-        s["rows"] = sorted(set(s["rows"]) | set(touched))
-        s["plan"] = bool(s.get("plan")) or any(p.startswith("plan/") for p in paths)
-        page_save(page[0], dict(s, wrote=True))
+    if new:
+        return "\n".join(t for t in (note, plan_note(copy, page[3], s, new, PAGE_NOTE_CAP - len(note.encode()) - 1)) if t)
     if note or not touched or s["plan"]:
         return note
-    return (f"What's running page: you changed session rows {page_rows(s['rows'])} but no plan item yet this turn. Update every "
+    return (f"What's running page: session rows {page_rows(s['rows'])} are new or have a new state, but no plan item changed yet this turn. Update every "
             f"plan/* item tied to that work now (db_list {page[2]} plan; status working/waiting/done/todo + a true 'now' line; "
             "add an item for new work). Row and plan item always change together.")
+
+
+def row_sync(folder, slug, tool, inp, resp):
+    """The session rows this call of the lead made, or gave another state. A rewrite of the other words
+    (doing, updated_at) is not one. .rows-copy.json holds the state each row had when the lead last wrote or
+    first read it: {"slug", "states": {id: state}}. A row that isn't in it and is written with ifVersion was
+    there before, in a state nobody can say: not counted. Never raises."""
+    try:
+        reading, path = PAGE_READ.match(tool), os.path.join(folder, ".rows-copy.json")
+        states = {}
+        try:
+            d = json.loads(read(path))
+            if d.get("slug") == slug:
+                states = {str(i): str(s) for i, s in d["states"].items()}
+        except (OSError, ValueError, AttributeError, TypeError, KeyError):
+            pass
+        before, out = dict(states), []
+        if reading:
+            one = str(inp.get("path") or "")
+            if one.startswith("sessions/") if reading.group(1) == "get" else str(inp.get("collection") or "").strip("/") == "sessions":
+                docs = page_docs(resp)[1]
+                for i, d in [(one[9:], docs[0])] if reading.group(1) == "get" and len(docs) == 1 else [
+                        (str(d.get("id") or ""), d.get("data")) for d in docs if reading.group(1) != "get"]:
+                    if i and isinstance(d, dict):
+                        states.setdefault(i, str(d.get("state") or ""))
+        elif PAGE_WRITE.match(tool) and not re.search(r'\\?"error\\?"\s*:\s*\{', (json.dumps(resp) if resp else "")[:400]):
+            for op in inp.get("ops") or []:
+                p, data = str(op.get("path", "")), op.get("data")
+                if not p.startswith("sessions/"):
+                    continue
+                i, was = p[9:], states.get(p[9:])
+                if op.get("op") == "delete":
+                    states.pop(i, None)
+                    continue
+                data = data if isinstance(data, dict) else {}
+                now = str(data.get("state") or "") if "state" in data or op.get("op") == "set" else was
+                if now is None:
+                    continue
+                if now != was if was is not None else not op.get("ifVersion"):
+                    out.append(i)
+                states[i] = now
+        if states != before:
+            write(path, json.dumps({"slug": slug, "states": states}), 0o600)
+        return out
+    except Exception:
+        return []
+
+
+def plan_load(folder, slug):
+    """The local copy of the page's plan: {"slug", "items": {id: {text, now, waiting_for, status, at}},
+    "held": [[new id, old id]] the pairs a hold has named}. Missing, broken or another page's: empty."""
+    items, held = {}, []
+    try:
+        d = json.loads(read(os.path.join(folder, ".plan-copy.json")))
+        if d.get("slug") == slug:
+            items = {i: plan_item(v, v.get("at")) for i, v in d["items"].items()}
+            held = [[str(a), str(b)] for a, b in d["held"]]
+    except (OSError, ValueError, AttributeError, TypeError, KeyError):
+        pass
+    return {"slug": slug, "items": items, "held": held}
+
+
+def plan_save(folder, copy):
+    copy["held"] = [p for p in copy["held"] if p[0] in copy["items"] and p[1] in copy["items"]]
+    write(os.path.join(folder, ".plan-copy.json"), json.dumps(copy), 0o600)
+
+
+def plan_item(data, at):
+    """What the copy keeps of one line; at = when it was last written, None when nobody can say."""
+    row = {k: data[k][:400] for k in PLAN_FIELDS if isinstance(data.get(k), str)}
+    row["at"] = float(at) if isinstance(at, (int, float)) else None
+    return row
+
+
+def page_docs(resp):
+    """(summary, [document lines]) of a db_list, db_query or db_get answer. It comes as text blocks: a JSON summary
+    (count, nextCursor), then one JSON object per line inside an <untrusted-document-...> tag."""
+    texts = []
+
+    def walk(x, depth=0):
+        if depth > 4:
+            return
+        if isinstance(x, str):
+            texts.append(x)
+        elif isinstance(x, list):
+            for i in x:
+                walk(i, depth + 1)
+        elif isinstance(x, dict):
+            walk(x["text"] if "text" in x else x.get("content"), depth + 1)
+    walk(resp)
+    text = "\n".join(texts)
+    m = re.search(r"^<(untrusted-document-\w+)>[ \t]*$\n(.*?)^</\1>", text, re.M | re.S)
+    try:
+        summary = json.JSONDecoder().raw_decode(text.lstrip())[0]
+    except ValueError:
+        summary = {}
+    summary = summary if isinstance(summary, dict) else {}
+    docs = []
+    for line in (m.group(2).split("\n") if m else ()):
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(doc, dict):
+            docs.append(doc)
+    return summary, docs
+
+
+def utc_stamp(text):
+    """Seconds of an updatedAt like 2026-12-22T08:55:37.377914Z, or None."""
+    import calendar
+    try:
+        return float(calendar.timegm(time.strptime(str(text)[:19], "%Y-%m-%dT%H:%M:%S")))
+    except ValueError:
+        return None
+
+
+def plan_sync(folder, slug, tool, inp, resp):
+    """Bring the copy of the plan up to date with one page call. Returns (ids it wrote or deleted, those that
+    are new or have a new title, the copy). Never raises: without a good copy nothing is compared."""
+    nothing = [], [], {"slug": slug, "items": {}, "held": []}
+    try:
+        path = str(inp.get("path") or "")
+        reading = PAGE_READ.match(tool)
+        if reading and reading.group(1) != "get":
+            if str(inp.get("collection") or "").strip("/") != "plan":
+                return nothing
+        elif not PAGE_WRITE.match(tool) and not path.startswith("plan/"):
+            return nothing
+        copy = plan_load(folder, slug)
+        items, wrote, new = copy["items"], [], []
+        if reading:
+            summary, docs = page_docs(resp)
+            if reading.group(1) == "get":
+                i = path[5:]
+                if summary.get("exists") is False and not inp.get("asLevel"):
+                    items.pop(i, None)
+                elif len(docs) == 1 and not summary.get("nextCursor") and not inp.get("cursor"):
+                    items[i] = plan_item(docs[0], utc_stamp(summary.get("updatedAt")) or items.get(i, {}).get("at"))
+                else:
+                    return nothing
+            else:
+                if not docs and not (summary.get("docs") == [] or summary.get("count") == 0):
+                    return nothing  # an error, or an answer saved to a file
+                whole = (reading.group(1) == "list" and not inp.get("cursor") and not inp.get("asLevel")
+                         and summary.get("nextCursor") == "" and summary.get("count", 0) == len(docs))
+                known = dict(items)
+                if whole:
+                    items.clear()
+                for d in docs:
+                    i = str(d.get("id") or "")
+                    if i and isinstance(d.get("data"), dict):
+                        items[i] = plan_item(d["data"], utc_stamp(d.get("updatedAt")) or known.get(i, {}).get("at"))
+                    elif i in known:  # too large to be listed
+                        items[i] = known[i]
+        else:
+            said = json.dumps(resp) if resp else ""
+            if re.search(r'\\?"error\\?"\s*:\s*\{', said[:400]):
+                return nothing  # refused: nothing was written
+            ops = inp.get("ops") or []
+            if PAGE_EDIT.match(tool):
+                i, field = path[5:], str(inp.get("field") or "")
+                was = str(items.get(i, {}).get(field) or "")
+                now = was.replace(str(inp.get("old_str") or "\0"), str(inp.get("new_str") or ""), -1 if inp.get("replace_all") else 1)
+                ops = [{"op": "merge", "path": path, "data": {field: now} if was else {}, "ifVersion": 1}]
+            for op in ops:
+                p, data = str(op.get("path", "")), op.get("data")
+                if not p.startswith("plan/"):
+                    continue
+                i, data = p[5:], data if isinstance(data, dict) else {}
+                wrote.append(i)
+                was = items.pop(i, None)
+                if op.get("op") == "delete":
+                    continue
+                # a removed field comes as {"__delete__": true}; plan_item keeps text only, so it is gone
+                row = items[i] = plan_item(data if op.get("op") == "set" else dict(was or {}, **data), NOW)
+                title = row.get("text", "").split()
+                # an existing document can only be written with ifVersion, so without a copy of it that tells
+                if title and (title != was["text"].split() if was and was.get("text") else not op.get("ifVersion")):
+                    new.append(i)
+            if not wrote:
+                return nothing
+        plan_save(folder, copy)
+        return wrote, [i for i in new if i in items], copy
+    except Exception:
+        return nothing
+
+
+def plan_stem(w):
+    """Plural and possessive off, so "label", "labels" and "label's" are one word."""
+    w = re.sub(r"'s?$", "", w)
+    if len(w) > 4 and w.isascii():
+        if w.endswith("ies"):
+            return w[:-3] + "y"
+        if re.search(r"(?:ss|sh|ch|x)es$", w):
+            return w[:-2]
+        if w.endswith("s") and w[-2] not in "sui":
+            return w[:-1]
+    return w
+
+
+def plan_words(text, common):
+    """The telling words of a text, in any alphabet: 4 letters or more, or a short one in capitals (DNS)."""
+    import unicodedata
+    text = unicodedata.normalize("NFC", text).replace("\u2019", "'")
+    text = "".join(c if c == "'" or unicodedata.category(c)[0] in "LMN" else " " for c in text)
+    out = set()
+    for w in text.split():
+        w = w.strip("'")
+        base = plan_stem(w.casefold())
+        letters = sum(unicodedata.category(c)[0] == "L" for c in base)
+        if letters >= (4 if base.isascii() else 3) or (letters >= 2 and w.isupper()):
+            if base not in common and w.casefold() not in common:
+                out.add(base)
+    return out
+
+
+def plan_old(copy, topic, state, new):
+    """[(id, shared words, [the new ids it may belong with])] of the open lines this turn didn't touch, the
+    likeliest first, then the oldest. Shared: a telling word of both, in at least one of the two
+    titles, that is neither the orchestrator's own topic nor in most of the open lines."""
+    items, touched = copy["items"], set(state.get("touched") or [])
+    common = set(PLAN_COMMON.split())
+    common |= {plan_stem(w) for w in common}
+    common |= plan_words(topic, common)
+
+    def words(row):
+        title = plan_words(row.get("text", ""), common)
+        return title, title | plan_words(row.get("now", "") + " \n " + row.get("waiting_for", ""), common)
+    lines = {i: words(v) for i, v in items.items() if v.get("status") in PLAN_OPEN}
+    every = [w for _, both in lines.values() for w in both]
+    usual = {w for w in set(every) if every.count(w) > max(2, len(lines) / 2)}
+    found = []
+    for i, (title, both) in lines.items():
+        if i in touched:
+            continue
+        shared, pairs = set(), []
+        for j in new:
+            title2, both2 = words(items[j])
+            hit = (both & both2 & (title | title2)) - usual
+            if hit:
+                shared |= hit
+                pairs.append(j)
+        found.append((-len(shared), items[i]["at"] or NOW, i, sorted(shared), pairs))
+    return [f[2:] for f in sorted(found)]
+
+
+def plan_names(copy, lines, head, tail, most, room):
+    """head + 'plan/<id> "title" (remark)' for as many lines as fit in `most` and `room` bytes + tail; and how many."""
+    names = ""
+    for n, (i, remark) in enumerate(lines):
+        title = " ".join(copy["items"][i].get("text", "").split())
+        one = ("; " if n else "") + f'plan/{i[:40]} "{title[:44] + chr(0x2026) if len(title) > 45 else title}"' + (f" ({remark})" if remark else "")
+        if n == most or len((head + names + one + tail).encode()) > room - 12:  # 12: "; +99 more"
+            return head + names + f"; +{len(lines) - n} more" + tail, n
+        names += one
+    return head + names + tail, len(lines)
+
+
+def plan_note(copy, topic, state, new, room):
+    """Right after a write with a new or retitled line: the other open lines, or '' when there are none."""
+    lines = []
+    for i, _, _ in plan_old(copy, topic, state, new):
+        days = int((NOW - (copy["items"][i]["at"] or NOW)) / PLAN_DAY)
+        lines.append((i, f"{days} day{'s' if days > 1 else ''} old" if days > 0 else ""))
+    return plan_names(copy, lines, "New plan line. Same work as one of these open lines? Then update, fold or delete that one now: ",
+                      ".", PLAN_NOTE_NAMES, room)[0] if lines else ""
+
+
+def plan_hold(folder, slug, topic, state):
+    """The end of a turn that wrote a new line: the open ones that still look like the same work, each pair
+    named once ever, or ''."""
+    try:
+        copy = plan_load(folder, slug)
+        new = [i for i in state.get("new") or [] if i in copy["items"]]
+        old = [(i, shared, pairs) for i, shared, pairs in (plan_old(copy, topic, state, new) if new else [])
+               if any([j, i] not in copy["held"] for j in pairs)]
+        if not old:
+            return ""
+        msg, n = plan_names(copy, [(i, "same subject: " + ", ".join(w[:30] for w in shared[:3])) for i, shared, _ in old],
+                            "What's running page: you added a plan line, but these open lines look like the same work: ",
+                            ". Read each one: update it, fold it into the new line, or delete it. Still true: leave it alone. Then finish.",
+                            PLAN_HOLD_NAMES, PAGE_NOTE_CAP)
+        copy["held"] += [[j, i] for i, _, pairs in old[:n] for j in pairs]
+        plan_save(folder, copy)
+        return msg
+    except Exception:
+        return ""
 
 
 def may_remind(data):
     """Can this tool call earn a reminder at all? Looks at the call only, so the rest costs nothing."""
     tool = str(data.get("tool_name") or "")
-    if PAGE_WRITE.match(tool):
-        return True  # a helper's step times are checked too
+    if PAGE_WRITE.match(tool) or PAGE_EDIT.match(tool) or PAGE_READ.match(tool):
+        return True  # a helper's step times are checked too; a read refreshes the copy of the plan
     return not data.get("agent_id") and (tool in PAGE_STARTS or is_hands_on(tool, data.get("tool_input") or {}))
 
 
@@ -1803,23 +2308,30 @@ def cmd_posttool():
 
 
 def cmd_stop():
-    """Hold the end of a turn once when a row of the page changed and no plan item did.
-    No ledger, no page line, or nothing changed: silent. Nothing else may hold a reply."""
+    """Hold the end of a turn once when a row of the page is new or has a new state and no plan item changed, or when a new
+    plan line and an old open one look like the same work. No ledger, no page line, or nothing
+    changed: silent. Nothing else may hold a reply."""
     data = hook_input()
     if data.get("agent_id"):
         return
     sid = str(data.get("session_id") or "")
-    for path, _, slug in page_hits(data):
+    for path, _, slug, topic in page_hits(data):
         if not os.path.exists(path):
             continue
-        with Lock(os.path.dirname(path)):  # read and reset as one step, so a doubled hook blocks once
+        folder = os.path.dirname(path)
+        with Lock(folder):  # read and reset as one step, so a doubled hook blocks once
             s = page_state(path, sid)
-            page_save(path, dict(s, rows=[], plan=False))
-        if s["rows"] and not s.get("plan") and not data.get("stop_hook_active"):
-            print(json.dumps({"decision": "block", "reason": (
-                f"What's running page out of step: session rows {page_rows(s['rows'])} changed this turn but no plan item did. "
-                f"The user reads the plan to know what's happening: db_list {slug} plan, fix every item tied to this work "
-                "(status + now line), then finish.")[:PAGE_NOTE_CAP]}))
+            page_save(path, dict(s, rows=[], plan=False, new=[], touched=[]))
+            if data.get("stop_hook_active"):
+                continue
+            if s["rows"] and not s.get("plan"):
+                msg = (f"What's running page out of step: session rows {page_rows(s['rows'])} are new or have a new state, but no plan item changed this turn. "
+                       f"The user reads the plan to know what's happening: db_list {slug} plan, fix every item tied to this work "
+                       "(status + now line), then finish.")[:PAGE_NOTE_CAP]
+            else:  # a new line is a plan item, so the two never apply together
+                msg = plan_hold(folder, slug, topic, s)
+        if msg:
+            print(json.dumps({"decision": "block", "reason": msg}))
             return
 
 
@@ -1994,17 +2506,15 @@ def cmd_inbox(args):
 
 
 def cmd_late(args):
-    """What the lead's one-shot wake-up timer runs (expect + 10 min): the OVERDUE
-    lines of this session's ledger (or of <slug>), or "on time". --after <min> sleeps first
-    (at most 12 h), so the timer is one allowed command run in the background."""
-    args = list(args)
+    """What the lead's own wake-up timer runs: the OVERDUE lines of this session's ledger (or of <slug>),
+    or "on time". --after <min> waits first (at most 12 h), so the timer is one allowed command run in
+    the background. It watches the real clock: one long sleep stands still while the computer sleeps."""
+    global NOW
+    args, mins = list(args), 0.0
     if "--after" in args:
         i = args.index("--after")
         mins = float(args[i + 1]) if i + 1 < len(args) else 0
         del args[i:i + 2]
-        time.sleep(max(0.0, min(mins, 720.0)) * 60)
-        global NOW
-        NOW = float(os.environ.get("ORCH_TEST_NOW") or time.time())
     if args:
         paths = [os.path.join(ROOT, args[0], "ledger.md")]
         if not os.path.exists(paths[0]):
@@ -2013,8 +2523,20 @@ def cmd_late(args):
         paths = matches(cli_ids())
         if not paths:
             sys.exit("this session is not a registered orchestrator")
-    late = overdue(read(paths[0]))
-    print("\n".join(overdue_line(t, l) for t, l in late) if late else "on time: no working helper is late")
+    end, due = NOW + max(0.0, min(mins, 720.0)) * 60, {}
+    while True:
+        try:
+            rows = expects(read(paths[0]), clock())
+        except OSError:
+            rows = []
+        due = {(title, label): due.get((title, label), at) for title, label, at in rows}
+        left = end - clock()
+        if left <= 0:
+            break
+        time.sleep(min(left, WAIT_EVERY))
+    NOW = clock()
+    late = [k for k, at in due.items() if NOW >= at]
+    print("\n".join(overdue_line(*k) for k in late) if late else "on time: no working helper is late")
 
 
 def cmd_filed():
@@ -2030,6 +2552,17 @@ COMMANDS = {"init": cmd_init, "find": cmd_find, "inbox": cmd_inbox, "late": cmd_
 
 def main():
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
+    if cmd == "wait":  # the one hook that may end with a code: it tells run.sh to wake the lead
+        try:
+            text = cmd_wait(int(args[0]) if args and args[0].isdigit() else 0)
+            if os.environ.get("ORCH_TEST_FAIL") == cmd:
+                raise RuntimeError("test failure")
+            if text:
+                sys.stdout.write(text)
+                sys.stdout.flush()
+        except BaseException:
+            text = ""
+        os._exit(WAIT_EXIT if text else 0)
     if cmd in HOOKS:
         # A hook must never break a session: its output is held back until it has finished,
         # and any error (even exit 2, which would block or erase a prompt) becomes exit 0, no output.

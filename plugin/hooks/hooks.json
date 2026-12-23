@@ -10,6 +10,18 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"; [ -f \"$f\" ] || exit 0; exec sh \"$f\" wait",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 604800
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -76,6 +88,13 @@
             "type": "command",
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\" stop 2>/dev/null || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "f=\"${CLAUDE_PLUGIN_ROOT}/hooks/run.sh\"; [ -f \"$f\" ] || exit 0; exec sh \"$f\" wait",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }

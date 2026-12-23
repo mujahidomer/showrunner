@@ -39,9 +39,11 @@ One private page per orchestrator that shows the user what is running, waiting, 
 - `steps/<job>_<nn>`: `{job, text, status: working|done|failed, at}`.
 - A document that exists needs `ifVersion` (from `db_list`), or the whole call is refused. Put the row and its plan item in one call; one call at a time.
 
+**Old lines first.** When a message changes a piece of work, read every open line before you write (`db_list` `plan`). Update, fold or delete each one about the same subject, then add at most one new line. Finished text inside a line counts too: a line that says something is still open after it was settled is an old line. Example: the user says "hand the reports to Sam" and "Reports: 12 fixes" is waiting. Change that line to the handover; don't add "Handover to Sam" beside it.
+
 **The 9 rules**
 1. Row and plan item go up in the same turn the job starts, subagents and background jobs too.
-2. Row and plan item always change together: start, report, stall, merge, the user's answer. When an ask closes, reread the finished rows too and fix any it makes untrue (a done "Party plan" kept saying "only the name line is open" after the name was picked).
+2. Row and plan item change together, when the state changes: a job starts, ends (reported, failed, stalled, merged, live), or starts or stops needing the user. Also when a line would be wrong: a time that slips over 10 min, work that changed. One `db_write` per turn with everything in it. A line that is still true stays as it is: no rewording, no "still running". The helpers' own steps show the progress. When an ask closes, reread the finished rows too and fix any it makes untrue (a done "Party plan" kept saying "only the name line is open" after the name was picked).
 3. Now holds only work that is really running. A finished job that waits (a yes, a merge, a phone test) moves to Waiting and says for what.
 4. Run `date` before every time you write. Never guess one.
 5. Every helper's brief carries the step rule (`$S/templates/brief.md`, *Status page*) with this page's slug.
@@ -50,7 +52,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 8. Plain words the user understands. A `needs` line says what they do and what it gives them. No commit hashes, jargon or bare PR numbers.
 9. Work moved to another session leaves this page: close its row and plan item here.
 
-**What the hooks do.** After `Agent` or `start_session`: a reminder with the slug (once only, until this session has written to the page). After a `db_write` to this page: a warning when a row changed without a plan item, or when a step's time is over 5 minutes off (it gives the real time). End of the turn: held once if a row changed and no plan item did. A subagent's own writes only get the time check. A session keeps the hooks it started with.
+**What the hooks do.** After `Agent` or `start_session`: a reminder with the slug (once only, until this session has written to the page). After a `db_write` to this page: a warning when a row is new or has a new `state` without a plan item, or when a step's time is over 5 minutes off (it gives the real time). After a new plan item or a new title: a note that names the other open lines; update, fold or delete the ones about the same work right then, in the same turn. End of the turn: held once if a row is new or has a new `state` and no plan item changed, or if an open line you didn't touch shares a telling word with a new one (each pair once, ever; a line that is still true stays as it is). The hook knows only the lines it saw in your own `db_list` and `db_write` calls, so `db_list` `plan` once after a start or resume. Rewriting only a row's other words (`doing`, `updated_at`) is never asked about. A subagent's own writes only get the time check. A session keeps the hooks it started with.
 
 ## The profile
 
@@ -64,7 +66,10 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 ## Building: with a board or straight away
 
-- When to draw and when to build at once: `SKILL.md` rule 4. A design round for a small change wastes the user's time, and new options for something that only needed improving tend to come back heavier and worse.
+- When to draw and when to build at once: `SKILL.md` rule 4. The picture for a described layout is quick: one state, at the width the user works at, on a copy of the real page, ready in 5 to 10 minutes, no board, no options, no separate checker. "Like page X" gets one too: it shows which part of X you understood. Example: "show a guest's details at the side, like on the gifts page" can be a narrow column or a wide panel over the page. One picture settles it; a wrong build costs an hour. Say in the same message what you are already building meanwhile.
+- No picture for text, one value, a fix or a tweak that moves nothing: a design round there wastes the user's time.
+- A picture must not promise what the build won't do: if a map, chart or list in it will be a still image or made-up data in the real thing, say so beside it.
+- **Your own ideas** (from research, from another product, or "this page usually has…"): before they are drawn, one line per idea in the message that starts the work: "Not asked for: a seating plan. Want it?". Draw it apart or tag it in the picture ("not asked for", outside the screen itself), never mixed in as if it had been requested. No answer means no: leave it out and keep building the rest.
 - Building from a mock: build from the mock straight away. Afterwards, save a numbered list of every difference from the live page, on every screen, and show the top 5 that change what the user sees with a link to the full list, so they can say which to change back; nothing waits on them. Never swap production copy silently: that list is how it stays visible.
 - After a board round, save the pick as the approved reference before the build starts, in the project's approved folder, so the checker has something to compare with.
 - The brief lists the picks as "do NOT change". Reject a report that says it folded, moved or merged a pick.
@@ -72,7 +77,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 ## Design rounds
 
-- Start a redesign from references (live sites, whatever reference tools the user has) and cite the links. Draw one recommended version. A redesign needs a real layout idea, not only restyled spacing. When options are asked for: distinct layout directions, 3 unless a number is given, at most 5.
+- Ideas nobody asked for: *Building*, "Your own ideas". Start a redesign from references (live sites, whatever reference tools the user has) and cite the links. Draw one recommended version. A redesign needs a real layout idea, not only restyled spacing. When options are asked for: distinct layout directions, 3 unless a number is given, at most 5.
 - Evolve the current design, don't replace it. A rejected version is changed from the user's words; never answer a rejection with a new board of options.
 - When there are options: the same question in the same scene, drawn as parts that can be swapped, because people mix them.
 - A page review covers every section, not only the hero.
@@ -92,6 +97,7 @@ One private page per orchestrator that shows the user what is running, waiting, 
 
 ## Local previews and running apps
 
+- **Say which one it is, every time:** the link's own text or the words right before it carry "practice" or "live". Practice: a preview, a local or test site, made-up data. Live: what customers use. Say it on the What's running page, in a merge or deploy ask and in the "done" message: "Practice link: …" and "Not live yet", or "Live now: …". If the user could mix up the two pages, name one thing they can see on only one of them. Links to a document, a PR or a session need no label.
 - Give a local link the user can open. For phone testing give the LAN address, and check that it hasn't changed. Don't deploy for every change; push only when asked.
 - One server per port. Never restart a server another session owns.
 - Every brief stops what it started and shows that nothing is left running. Stray app copies add up and can hang the computer.
@@ -151,13 +157,15 @@ A project can keep its own ledger at `docs/dev/ledger.md`. If one of its first l
 ## ETAs, stalls and wake-ups
 
 - Agents work far faster than human-sized boxes suggest. Each brief has `Expected: N min` from the pace table in `templates/brief.md`. The Sessions line says `expect HH:MM` (start + Expected) and that is the ETA. The time box is a stop rule, never shown to the user.
-- OVERDUE = expect + 10 min. The prompt hook prints it on any prompt, task notices included. After starting a helper, arm one wake-up: Bash `run_in_background` with `python3 -I $S/scripts/ledger-hook.py late <slug> --after <Expected + 10>` (minutes; it sleeps, then prints). When it exits, the app wakes the lead with its output. The timer dies when the session or app quits, and does not run while the computer sleeps.
+- OVERDUE = expect + 10 min. **You are woken by yourself:** when your turn ends with a helper on `working · expect HH:MM`, a background hook (`asyncRewake`) watches the clock and the ledger, and wakes you with the OVERDUE line, once per helper and expect time. You arm nothing, but only the ledger counts: a Sessions line without `expect HH:MM` is never watched. When woken, look at the helper's last messages or files, then answer it, or stop it and carry on from what it wrote; give its line a new `expect` or its new status. The prompt hook also prints the line on any prompt.
+- With the lid closed nothing runs: no helper, no timer, no hook. You are woken within about half a minute of the computer waking. Quitting the app ends the watch; resuming the session starts it again.
+- Fallback timer, only on Claude Code older than 2.1.70 or on Windows: after starting a helper run Bash `run_in_background` with `python3 -I $S/scripts/ledger-hook.py late <slug> --after <Expected + 10>` (minutes, by the real clock). When it exits, the app wakes you with its output.
 - Helpers never wait on a question: restart what they started once, or report blocked at once. Screenshot captures: check memory first, 90 s cap each, close what they open.
 - Keep-awake: `mcp__ccd_host__request_keep_awake` with `until: "session_idle"` holds while the session has a turn or background task, so battery is used only while helpers run. A closed lid still sleeps.
 
 ## Stall watchdog (optional, macOS only, never installed by the plugin)
 
-What it does: `scripts/watchdog.py`, plain Python, no model calls, no network. It reads every ledger and, once per item, shows a macOS notification when a helper is more than 10 min late or something has waited on the user for 2 h. It adds a `[watchdog]` line to that ledger's inbox, which the lead sees on its next turn. Only Sessions lines with `working · expect HH:MM` are watched.
+What it does: `scripts/watchdog.py`, plain Python, no model calls, no network. It reads every ledger and, once per item, shows a macOS notification when a helper is more than 10 min late or something has waited on the user for 2 h. It adds a `[watchdog]` line to that ledger's inbox, which the lead sees on its next turn. It tells the user; waking the lead is the plugin's own job (above). Only Sessions lines with `working · expect HH:MM` are watched.
 
 Set it up only when the user asks for it (it is a background job on their computer):
 

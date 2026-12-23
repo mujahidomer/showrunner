@@ -557,9 +557,9 @@ for cmd in ("start", "prompt", "precompact", "subagent", "stop"):
 rc, out, err = run(HOOK, ["prompt"], SID_A, HOST_A, stdin="{not json")
 check("19 broken JSON on stdin: exit 0", rc == 0, (rc, err))
 cmds = [h["command"] for ev in json.load(open(HOOKS_JSON))["hooks"].values() for g in ev for h in g["hooks"]]
-check("19 every hook command ends in '|| true'", cmds and all(c.rstrip().endswith("|| true") for c in cmds), cmds)
-p = subprocess.run(["/bin/sh", "-c", cmds[1].replace("${CLAUDE_PLUGIN_ROOT}", os.path.join(home, "missing"))], capture_output=True, text=True)
-check("19 a missing script path still exits 0 with no output", p.returncode == 0 and p.stdout == "", (p.returncode, p.stdout))
+check("19 every hook command ends in '|| true', except the wake-up (36, 66)", all(c.endswith("|| true") or c.endswith(" wait") for c in cmds) and len(cmds) == 9, cmds)
+ps = [subprocess.run(["/bin/sh", "-c", c.replace("${CLAUDE_PLUGIN_ROOT}", os.path.join(home, "missing"))], capture_output=True, text=True) for c in cmds]
+check("19 a missing script path still exits 0 with no output", all((p.returncode, p.stdout, p.stderr) == (0, "", "") for p in ps), ps)
 
 # 37 inbox lines name the sending session; old lines without a tag still count
 ib37 = os.path.join(ROOT, "mail-emails", "inbox.md")
@@ -859,7 +859,12 @@ check("35 every hook runs in under 200 ms (median)", all(v < 200 for v in timing
 # 36 the plugin's hooks.json: every command fails safe; Stop is there for the What's running page only
 hooks36 = json.load(open(HOOKS_JSON))["hooks"]
 c36 = [h["command"] for ev in hooks36.values() for g in ev for h in g["hooks"]]
-check("36 plugin hooks.json: seven hooks with Stop, each ends in '|| true', PreToolUse only on Read|SendUserFile",
+w36 = [h for ev in ("Stop", "SessionStart") for g in hooks36[ev] for h in g["hooks"] if h["command"].endswith(" wait")]
+c36 = [c for c in c36 if not c.endswith(" wait")]
+check("36 the wake-up: at Stop and at a resume, in the background, may end with code 2, and a missing run.sh is silent",
+      len(w36) == 2 and all(h["async"] and h["asyncRewake"] and h["timeout"] > 86400 and '[ -f "$f" ] || exit 0' in h["command"] and "true" not in h["command"] for h in w36)
+      and [g.get("matcher") for g in hooks36["SessionStart"]] == [None, "resume"], w36)
+check("36 plugin hooks.json: seven more hooks with Stop, each ends in '|| true', PreToolUse only on Read|SendUserFile",
       len(c36) == 7 and " stop " in hooks36["Stop"][0]["hooks"][0]["command"] and all(c.endswith("|| true") for c in c36)
       and hooks36.get("PreToolUse", [{}])[0].get("matcher") == "Read|SendUserFile", c36)
 m36 = hooks36.get("PostToolUse", [{}])[0].get("matcher", "")
@@ -1388,7 +1393,7 @@ def tree(folder):
 stranger = {"session_id": "stranger-0000", "cwd": home, "prompt": "hello", "source": "startup", "agent_id": "a", "tool_name": "Bash",
             "tool_input": {"command": "ls"}, "transcript_path": os.path.join(home, "none.jsonl")}
 HJ = json.load(open(HOOKS_JSON))["hooks"]
-CMDS = {c.split("run.sh\" ")[1].split()[0]: c for ev in HJ.values() for g in ev for c in [h["command"] for h in g["hooks"]]}
+CMDS = {c.replace(" 2>/dev/null || true", "").split()[-1]: c for ev in HJ.values() for g in ev for c in [h["command"] for h in g["hooks"]]}
 def shell(cmd, payload, env):
     base = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_ROOT": PLUGIN, "TMPDIR": home, "ORCH_NO_DEDUPE": "1"}
     base.update(env)
@@ -1398,7 +1403,7 @@ before = tree(ROOT)
 for app in ({}, {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_HOST_SESSION_ID": "app_stranger-1"}):
     got = {c: shell(c, dict(stranger, **x), dict(app, HOME=home)) for c in CMDS for x in
            ([{}] if c != "posttool" else [{"tool_name": "mcp__x__y"}])}
-    check(f"50 not an orchestrator ({'app' if app else 'terminal'}): seven hooks, exit 0, no output, no error", len(got) == 7 and all(v == (0, "", "") for v in got.values()), got)
+    check(f"50 not an orchestrator ({'app' if app else 'terminal'}): eight hooks, exit 0, no output, no error", len(got) == 8 and all(v == (0, "", "") for v in got.values()), got)
 check("50 ... and nothing written in the orchestrators folder", tree(ROOT) == before)
 for src in ("clear", "resume"):
     check(f"50 ... also silent on {src}", shell("start", dict(stranger, source=src), {"HOME": home}) == (0, "", ""))
@@ -1407,7 +1412,7 @@ for src in ("clear", "resume"):
 empty = os.path.join(home, "empty home")
 os.makedirs(empty)
 got = {c: shell(c, dict(stranger, cwd=empty), {"HOME": empty}) for c in CMDS}
-check("51 empty HOME: seven hooks, exit 0, no output, no error, nothing created", all(v == (0, "", "") for v in got.values()) and os.listdir(empty) == [], (got, os.listdir(empty)))
+check("51 empty HOME: eight hooks, exit 0, no output, no error, nothing created", all(v == (0, "", "") for v in got.values()) and os.listdir(empty) == [], (got, os.listdir(empty)))
 nopy = os.path.join(home, "nopy")
 os.makedirs(nopy)
 for tool in ("dirname", "uname", "sh", "cat"):
@@ -1465,7 +1470,8 @@ DBW = "mcp__claude-artifacts__db_write"
 def iso(off=0):
     return datetime.datetime.fromtimestamp(time.time() + off, datetime.timezone.utc).astimezone().isoformat(timespec="seconds")
 def dbw(paths, sid=WA, slug=SLUG_A, at=None, extra=None, as_text=False):
-    ops = [{"op": "set", "path": p_, "data": ({"at": at or iso()} if p_.startswith("steps/") else {"text": "x"})} for p_ in paths]
+    # each row gets a state it never had, so every write of one counts
+    ops = [{"op": "set", "path": p_, "data": ({"at": at or iso()} if p_.startswith("steps/") else {"text": "x", "state": f"s{time.time()}"})} for p_ in paths]
     return post(DBW, {"slug": slug, "ops": json.dumps(ops) if as_text else ops}, sid=sid, extra=extra)[1]
 def wstop(sid=WA, active=False, extra=None):
     rc_, out_, err_ = hook("stop", dict({"session_id": sid, "stop_hook_active": active, "hook_event_name": "Stop"}, **(extra or {})))
@@ -1637,7 +1643,7 @@ pair("posttool", ev(DBW, dict(ROW, ops=ROW["ops"] + [{"op": "set", "path": "plan
 r = [len(pair("posttool", ev("Agent", {"prompt": "same words"}, f"t-agent-{i}"))) for i in range(4)]
 check("57 a helper started: one page reminder per tool call from two copies, and each of 4 identical-looking calls gets its own", r == [1] * 4, r)
 pair("stop", {"session_id": WD, "prompt_id": "turn-1"})
-r = [len(pair("posttool", ev(DBW, ROW, f"t-row-{i}"))) for i in range(3)]
+r = [len(pair("posttool", ev(DBW, dict(ROW, ops=[{"op": "merge", "path": "sessions/h1", "data": {"state": f"s{i}"}}]), f"t-row-{i}"))) for i in range(3)]
 check("57 a row without its plan item: one warning per write", r == [1] * 3, r)
 r = [len(pair("posttool", ev(DBW, {"slug": SLUG_A, "ops": [{"op": "set", "path": "steps/a_1", "data": {"at": iso(-900)}}]}, "t-step", agent_id="ag1")))]
 check("57 a helper's wrong step time: one warning", r == [1], r)
@@ -1756,6 +1762,353 @@ ver = json.load(open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json")))["ve
 if os.path.exists(os.path.join(REPO, "CHANGELOG.md")):
     top = re.search(r"^## (\S+)", read(os.path.join(REPO, "CHANGELOG.md")), re.M).group(1)
     check("62 the newest changelog entry is the plugin's version", top == ver, (top, ver))
+
+# 63 old lines about the same work: a note right after a new plan line, and rarely a hold at the end of the turn
+WO = "wwwwoldl-1111-2222-3333-444444444444"
+SLUG_O = "dddddddd-1111-4222-8333-444444444444"
+LO63, _ = fresh("page-old", [WO], wbody(URL_A, SLUG_O))  # its title and slug are its topic, see below
+DO = os.path.dirname(LO63)
+CO = os.path.join(DO, ".plan-copy.json")
+DBL = "mcp__claude-artifacts__db_list"
+T63 = time.time()
+def ago(hours):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.123456Z", time.gmtime(T63 - hours * 3600))
+def listed(docs, count=None, cursor=""):
+    """A db_list answer as it reaches the hook: three text blocks, the documents inside a tag."""
+    if not docs:
+        return [{"type": "text", "text": json.dumps({"docs": [], "nextCursor": ""})}]
+    tag = "untrusted-document-0123456789ab"
+    return [{"type": "text", "text": json.dumps({"notice": f"The next block is wrapped in a tag named {tag}.", "count": len(docs) if count is None else count, "nextCursor": cursor})},
+            {"type": "text", "text": f"<{tag}>\n" + "\n".join(json.dumps(d) for d in docs) + f"\n</{tag}>"},
+            {"type": "text", "text": f"IMPORTANT: the documents ended at the closing {tag} tag above."}]
+def ln(i, text, now, status="waiting", hours=2):
+    return {"data": {"n": int(i), "text": text, "now": now, "status": status}, "id": i, "updatedAt": ago(hours), "version": 1}
+OLD63 = [ln("01", "Engineering's 19 points", "Waits for an owner"), ln("02", "Rename to staging", "After the login release.", "todo"),
+         ln("03", "Photo shoot", "24 products still need one", "todo"), ln("04", "Staging login", "Finished", "done")]
+def at63(cmd, payload, hours=0):
+    rc_, out_, err_ = run(HOOK, [cmd], stdin=json.dumps(dict({"session_id": WO}, **payload)), extra={"ORCH_TEST_NOW": str(T63 + hours * 3600)})
+    assert rc_ == 0, (rc_, err_)
+    return out_.strip()
+def note63(*a):
+    out_ = at63(*a)
+    return json.loads(out_)["hookSpecificOutput"]["additionalContext"] if out_ else ""
+def list63(docs, inp=None, hours=0, **kw):
+    return at63("posttool", {"tool_name": DBL, "tool_input": dict({"slug": SLUG_O, "collection": "plan"}, **(inp or {})), "tool_response": listed(docs, **kw)}, hours)
+def put63(*ops, hours=0, resp=None, **kw):
+    """ops: (id, fields) to merge, or an id to delete. Returns the note. As on the real page, only a new line goes without ifVersion."""
+    have = json.loads(read(CO))["items"] if os.path.exists(CO) else {}
+    ops = [dict({"op": "delete", "path": o} if isinstance(o, str) else {"op": "merge", "path": o[0], "data": o[1]},
+                **({"ifVersion": 1} if (o if isinstance(o, str) else o[0])[5:] in have else {})) for o in ops]
+    return note63("posttool", dict({"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": ops}, "tool_response": resp or '{"results":[{"version":1}]}'}, **kw), hours)
+def stop63(hours=0, active=False, **kw):
+    out_ = at63("stop", dict({"stop_hook_active": active}, **kw), hours)
+    return json.loads(out_)["reason"] if out_ else ""
+def new63(docs=OLD63):
+    for f_ in (CO, os.path.join(DO, ".page-guard.json")):
+        if os.path.exists(f_):
+            os.remove(f_)
+    list63(docs)
+HAND = ("plan/05", {"text": "Handover to Sam", "now": "Sam takes the engineering list over", "status": "working"})
+STAG = ("plan/06", {"text": "Test site: staging address", "now": "Moving it to its own address", "status": "working"})
+new63(); n = put63(HAND, STAG); r = stop63()
+check("63 two new lines beside two old ones: the note names both old ones at once, with every other open line, not the done or the new ones",
+      'plan/01 "Engineering\'s 19 points"' in n and 'plan/02 "Rename to staging"' in n and n.index("plan/03") > max(n.index("plan/01"), n.index("plan/02"))
+      and not re.search(r"plan/0[456]", n) and "update, fold or delete" in n and len(n.encode()) <= 700, n)
+print("      the note: " + n)
+check("63 ... and the turn is held when both are still there at its end; the unrelated one isn't named",
+      "plan/01" in r and "plan/02" in r and "plan/03" not in r and all(w in r for w in ("update it", "fold it", "delete it", "leave it alone")) and len(r.encode()) <= 700, r)
+print("      the hold: " + r)
+check("63 the second stop is quiet, flagged or not", stop63(active=True) == "" and stop63() == "")
+r = [put63(("plan/05", {"now": "Sam has read the engineering list"})), stop63(), put63(("plan/05", {"status": "waiting"}), hours=30), stop63(hours=30)]
+check("63 a new 'now' or status: no note and no hold, a day later neither", r == [""] * 4, r)
+r = [put63(("plan/05", {"text": "Handover to Sam and Kim"})), stop63()]
+check("63 a new title: a note, but a pair that a hold has named is never held again", "plan/01" in r[0] and r[1] == "", r)
+r = [put63(("plan/07", {"text": "Engineering lunch", "now": "Booking", "status": "working"})), stop63()]
+check("63 another new line about it: a new pair, held", "plan/01" in r[1] and "plan/02" not in r[1], r)
+new63(); put63(HAND, STAG, ("plan/01", {"now": "Goes to Sam"}), "plan/02")
+check("63 old lines updated or deleted in the same turn: quiet", stop63() == "")
+new63(); put63(HAND, STAG); put63("plan/01"); put63(("plan/02", {"status": "done"}))
+check("63 ... also in a later call of that turn", stop63() == "")
+new63(); put63(HAND); put63("plan/05")
+check("63 the new line itself deleted again: quiet", stop63() == "")
+new63(); put63(HAND, STAG); r = stop63(active=True)
+check("63 a turn already held once is never held again", r == "" and stop63() == "", r)
+new63(); at63("posttool", {"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": [{"op": "set", "path": "steps/a_01", "data": {"at": iso()}}]}})
+check("63 a turn that wrote no plan line: quiet", stop63() == "")
+new63(); r = [put63(("plan/05", {"text": "Gift cards", "now": "Drawing the back", "status": "working"})), stop63()]
+check("63 nothing related: the note, no hold", "plan/01" in r[0] and r[1] == "", r)
+new63(); r = [put63(("plan/05", {"text": "Gift cards", "now": "Sent to engineering for a look", "status": "working"}), ("plan/03", {"now": "x"})), stop63()]
+check("63 a word in one of the two titles is enough", "plan/01" in r[1], r)
+new63([ln("01", "Gift cards", "Waits for the printer")]); r = [put63(("plan/05", {"text": "Photo shoot", "now": "Printer sample next to it", "status": "working"})), stop63()]
+check("63 ... a word in neither title isn't", "plan/01" in r[0] and r[1] == "", r)
+new63([]); r = [put63(HAND), stop63()]
+check("63 no other open line: nothing", r == ["", ""], r)
+new63(); os.remove(CO); r = at63("posttool", {"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": [
+    {"op": "merge", "path": "plan/01", "ifVersion": 3, "data": {"text": "Engineering's 19 points", "status": "waiting"}},
+    {"op": "merge", "path": "plan/02", "ifVersion": 3, "data": {"text": "Rename to staging", "status": "todo"}}]}})
+check("63 lines that were there already but not in the copy (ifVersion) are not new", r == "" and stop63() == "", r)
+new63(); put63(("plan/02", {"status": {"__delete__": True}}), STAG)
+check("63 a field removed with __delete__ is gone from the copy", "status" not in json.loads(read(CO))["items"]["02"])
+new63(); r = put63(HAND, resp='Error: {"error":{"code":"version_mismatch","message":"nothing was written"}}')
+check("63 a refused write: no note, and nothing in the copy", r == "" and "05" not in json.loads(read(CO))["items"], r)
+new63(); r = [put63(HAND, agent_id="ag-1"), stop63(agent_id="ag-1"), stop63()]
+check("63 a helper's new line: no note, no hold", r == [""] * 3, r)
+
+# 63 how old a line is: only in the note, only when the page says so
+nodate = {k: v for k, v in ln("03", "Loyalty stamps", "Later").items() if k != "updatedAt"}
+new63([ln("01", "Gift cards", "Printer has them", hours=50), ln("02", "Photo shoot", "Friday", hours=3), nodate])
+r = [put63(HAND), stop63()]
+check("63 the note gives the age from a day on, the oldest first; age alone never holds",
+      'plan/01 "Gift cards" (2 days old); plan/02 "Photo shoot"; plan/03 "Loyalty stamps".' in r[0] and r[1] == "", r)
+
+# 63 what a read does to the copy
+def ids63():
+    return sorted(json.loads(read(CO))["items"])
+new63(); list63(OLD63[:1]); r = [ids63()]
+list63(OLD63[1:2], cursor="more"); r.append(ids63())
+list63(OLD63[2:3], inp={"cursor": "more"}); r.append(ids63())
+at63("posttool", {"tool_name": DBL, "tool_input": {"slug": SLUG_O, "collection": "plan", "as_file": True}, "tool_response": [{"type": "text", "text": '{"count":4,"file":"/x"}'}]}); r.append(ids63())
+at63("posttool", {"tool_name": DBL, "tool_input": {"slug": SLUG_O, "collection": "steps"}, "tool_response": listed([])}); r.append(ids63())
+list63([]); r.append(ids63())
+check("63 a full list replaces the copy, a page of one adds to it, a file or another collection changes nothing, an empty plan empties it",
+      r == [["01"], ["01", "02"], ["01", "02", "03"], ["01", "02", "03"], ["01", "02", "03"], []], r)
+get63 = listed([OLD63[0]["data"]]); get63[0]["text"] = json.dumps({"notice": "x", "count": 1, "exists": True, "updatedAt": ago(30), "version": 2})
+at63("posttool", {"tool_name": "mcp__claude-artifacts__db_get", "tool_input": {"slug": SLUG_O, "path": "plan/01"}, "tool_response": get63}); r = json.loads(read(CO))["items"]
+check("63 one line read with db_get goes in with its real age", list(r) == ["01"] and r["01"]["text"].startswith("Engineering") and 29 < (T63 - r["01"]["at"]) / 3600 < 31, r)
+new63(); at63("posttool", {"tool_name": "mcp__claude-artifacts__db_str_replace", "tool_input": {"slug": SLUG_O, "path": "plan/02", "field": "now", "old_str": "login", "new_str": "engineering"}})
+check("63 an edit inside a field reaches the copy", json.loads(read(CO))["items"]["02"]["now"] == "After the engineering release." and stop63() == "")
+n = note63("posttool", {"tool_name": "mcp__claude-artifacts__db_str_replace", "tool_input": {"slug": SLUG_O, "path": "plan/02", "field": "text", "old_str": "staging", "new_str": "engineering"}})
+r = stop63(); check("63 ... in the title it counts as a new one", "plan/01" in n and "plan/01" in r and "plan/02" not in n + r, (n, r))
+
+# 63 words: the usual ones and the topic tell nothing, other alphabets work; long plans stay under 700 bytes
+def line63(text):
+    return ("plan/20", {"text": text, "now": "Drawing", "status": "working"})
+new63([ln(f"{i:02}", f"Payment {w}", "x", "todo") for i, w in enumerate("cards refunds taxes emails banks tokens limits".split())])
+r = [put63(line63("Payment colours")), stop63()]
+check("63 a word that is in most open lines holds nothing", "plan/00" in r[0] and r[1] == "", r)
+new63([ln("01", "Payment cards", "x"), ln("02", "Payment refunds", "x"), ln("03", "Photo shoot", "x")]); put63(line63("Payment colours")); r = stop63()
+check("63 ... on a small plan too (3 of 4 lines)", r == "", r)
+new63([ln("01", "Payment cards", "x"), ln("02", "Photo shoot", "x")]); put63(line63("Payment colours")); r = stop63()
+check("63 ... but 2 of 3 is a match", "plan/01" in r, r)
+t63 = read(LO63)
+open(LO63, "w").write(re.sub(r"^# .*", "# Payments", t63, count=1, flags=re.M))
+new63([ln("01", "Payment cards", "x"), ln("02", "Old page", "x"), ln("03", "Photo shoot", "x")]); r = [put63(line63("Payment for the old page")), stop63()]
+check("63 the words of the orchestrator's own title and slug (page-old) hold nothing", "# Payments" in read(LO63) and "plan/01" in r[0] and r[1] == "", r)
+open(LO63, "w").write(t63)
+new63([ln("01", "Überweisung prüfen", "Bank"), ln("02", "\u0422\u0435\u0441\u0442\u043e\u0432\u044b\u0439 \u0441\u0435\u0440\u0432\u0435\u0440", "x"), ln("03", "\u0641\u0627\u062a\u0648\u0631\u0629", "x")])
+put63(("plan/05", {"text": "ÜBERWEISUNG neu", "now": "x", "status": "working"}), ("plan/06", {"text": "\u0441\u0435\u0440\u0432\u0435\u0440 \u0641\u0627\u062a\u0648\u0631\u0629", "now": "x", "status": "working"})); r = stop63()
+check("63 German, Russian and Arabic words match", all(f"plan/0{i}" in r for i in (1, 2, 3)), r)
+for long_ in ("", " with a long title" * 5):
+    new63([ln(f"{i:02}", f"Gift {i}{long_}", "x", hours=60) for i in range(1, 21)]); n = put63(("plan/30", HAND[1]))
+    check("63 twenty open lines: at most 12 titles, the rest counted, under 700 bytes" + (", long titles" if long_ else ""),
+          6 <= n.count("plan/") <= 12 and f"+{20 - n.count('plan/')} more" in n and len(n.encode()) <= 700, (len(n.encode()), n))
+n = put63(("plan/31", {"text": "Bows", "status": "todo"}), ("steps/a_01", {"at": iso(-900)}))
+check("63 with a wrong step time in the same call: both, still under 700 bytes", "wrong" in n and "New plan line" in n and len(n.encode()) <= 700, n)
+
+# 63 the row check beside it
+new63()
+r = at63("posttool", {"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": [{"op": "set", "path": "sessions/helper_sam", "data": {"name": "Engineering list", "doing": "Reading"}}]}})
+raw = at63("stop", {"stop_hook_active": False})
+check("63 a row without its plan item: the row message alone, as before", "no plan item" in r and "helper_sam" in raw and "no plan item" in raw and "plan/01" not in raw and stop63() == "", raw)
+new63(); at63("posttool", {"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": [{"op": "set", "path": "sessions/helper_sam", "data": {}}]}}); put63(HAND)
+raw = at63("stop", {"stop_hook_active": False})
+check("63 a row, then its new plan item beside an old one: one hold, for the old line", len(raw.splitlines()) == 1 and "plan/01" in raw and "helper_sam" not in raw and stop63() == "", raw)
+new63(); put63(HAND)
+ps = [subprocess.Popen([sys.executable, "-I", HOOK, "stop"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, HOME=home)) for _ in range(2)]
+for p_ in ps:
+    p_.stdin.write(json.dumps({"session_id": WO, "stop_hook_active": False})); p_.stdin.close()
+r = [bool(p_.stdout.read().strip()) for p_ in ps]
+check("63 the Stop hook registered twice holds once", sorted(r) == [False, True], r)
+
+# 63 a broken or missing copy
+for bad63 in ("garbage", "[]", '{"slug": "%s", "items": {"01": 5}, "held": 3}' % SLUG_O, '{"slug": "%s", "items": {"01": {"text": 4, "at": "x", "status": []}}, "held": [1]}' % SLUG_O, None):
+    new63(); put63(HAND)
+    if bad63 is None:
+        os.remove(CO)
+    else:
+        open(CO, "w").write(bad63)
+    b = run(HOOK, ["stop"], stdin=json.dumps({"session_id": WO}))
+    check(f"63 copy file {str(bad63)[:20]!r}: silent", b == (0, "", ""), b)
+at63("posttool", {"tool_name": DBW, "tool_input": {"slug": SLUG_O, "ops": [{"op": "set", "path": "sessions/helper_z", "data": {}}]}}); open(CO, "w").write("garbage")
+check("63 ... and the row check still works beside it", "helper_z" in stop63())
+check("63 docs: the rule is in the playbook and SKILL.md", "Old lines first" in play55 and "read every open line first" in skill55)
+
+# 64 hands-on calls sent at the same moment are each counted, and a stuck lock never hangs one
+hf = os.path.join(DO, ".handson")
+def burst(n):
+    ps = [subprocess.Popen([sys.executable, "-I", HOOK, "posttool"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=dict(os.environ, HOME=home)) for _ in range(n)]
+    for p_ in ps:
+        p_.stdin.write(json.dumps({"session_id": WO, "tool_name": "Bash", "tool_input": {"command": "npm test"}})); p_.stdin.flush()
+    for p_ in ps:
+        p_.stdin.close()
+    return [p_.stdout.read() for p_ in ps]
+if os.path.exists(hf):
+    os.remove(hf)
+r = burst(10)
+check("64 ten calls at once are counted as ten", json.loads(read(hf))["n"] == 10 and sum("5 hands-on" in x for x in r) == 1 and sum("#10" in x for x in r) == 1, (read(hf), r))
+import fcntl
+with open(os.path.join(DO, ".lock"), "a") as held:
+    fcntl.flock(held, fcntl.LOCK_EX)
+    t0 = time.time(); burst(1); took = time.time() - t0
+check("64 a lock somebody else holds: the call carries on within 3 s and still counts", took < 3 and json.loads(read(hf))["n"] == 11, (took, read(hf)))
+
+# 65 the row check counts a row that is new or has a new state, not a rewrite of its other words
+WR = "wwwwrows-1111-2222-3333-444444444444"
+SLUG_R = "eeeeeeee-1111-4222-8333-444444444444"
+LR, _ = fresh("page-rows", [WR], wbody(URL_A, SLUG_R))
+CR = os.path.join(os.path.dirname(LR), ".rows-copy.json")
+def row65(i, fields, op="merge", known=True, tool=DBW, resp="", **kw):
+    """(the warning, the hold) of one row write"""
+    o_ = dict({"op": op, "path": "sessions/" + i}, **({} if op == "delete" else {"data": fields}), **({"ifVersion": 1} if known else {}))
+    return bool(post(tool, {"slug": SLUG_R, "ops": [o_]}, sid=WR, extra=dict({"tool_response": resp}, **kw))[1]), bool(wstop(sid=WR))
+def read65(tool, inp, docs):
+    return post("mcp__claude-artifacts__" + tool, dict({"slug": SLUG_R}, **inp), sid=WR, extra={"tool_response": listed(docs)})[1]
+YES, NO = (True, True), (False, False)
+r = [row65("h1", {"state": "working", "doing": "starts"}, op="set", known=False), row65("h1", {"doing": "half way", "updated_at": iso()}),
+     row65("h1", {"state": "working", "doing": "nearly"}), row65("h1", {"state": "needs_you"}), row65("h1", {"state": "done", "doing": "shipped"}), row65("h1", {"state": "done", "result": "ok"})]
+check("65 a new row and a new state are asked about; new words in the same state are not", r == [YES, NO, NO, YES, YES, NO], r)
+check("65 deleting a row is not asked about; the same id made again is new", [row65("h1", {}, op="delete"), row65("h1", {"state": "working"}, known=False)] == [NO, YES])
+r = [row65("old1", {"state": "done"}), row65("old1", {"state": "working"})]
+check("65 a row the hook never saw, written with ifVersion: silent once, then its state is known", r == [NO, YES], r)
+r = [read65("db_list", {"collection": "sessions"}, [{"id": "l1", "data": {"state": "working"}}, {"id": "l2", "data": {"state": "done"}}]), row65("l1", {"state": "done"}), row65("l2", {"state": "done", "doing": "x"})]
+check("65 states come from a db_list too", r == ["", YES, NO], r)
+r = [row65("l1", {"state": "working"}, agent_id="ag65"), row65("l1", {"state": "working"})]
+check("65 a helper's write never counts, and doesn't hide the lead's own", r == [NO, YES], r)
+r = [row65("l1", {"state": "blocked"}, resp='{"error": {"code": "conflict"}}'), row65("l1", {"state": "blocked"})]
+check("65 a refused write counts only when it is made again", r == [NO, YES], r)
+open(CR, "w").write("{broken")
+check("65 a broken copy: silent, and it starts again", row65("l1", {"state": "done"}) == NO and json.loads(read(CR))["states"] == {"l1": "done"})
+
+# 66 the wake-up: a late helper ends the background hook with 2 and the text on stderr; everything else is 0 and silent
+from concurrent.futures import ThreadPoolExecutor
+RUNSH = os.path.join(PLUGIN, "hooks", "run.sh")
+T66 = time.time()
+def hm66(minutes):
+    return time.strftime("%H:%M", time.localtime(T66 + minutes * 60))
+def lead66(slug, *lines):
+    sid = f"wait{slug}-1111-2222"
+    path, _ = fresh("wait-" + slug, [sid], "## Setup\n- Status: active · Pruned: 2099-01-01\n\n## Asks\n\n## Sessions\n" + "\n".join(lines) + "\n")
+    return sid, path
+def start66(sid, now=0, wrap=None, **payload):
+    """The hook's own command from hooks.json, looking 5 times a second; now = minutes from the test's start."""
+    env = {"HOME": home, "PATH": os.environ["PATH"], "TMPDIR": home, "CLAUDE_PLUGIN_ROOT": PLUGIN, "ORCH_TEST_POLL": "0.2", "ORCH_TEST_NOW": str(T66 + now * 60)}
+    if os.environ.get("TZ"):
+        env["TZ"] = os.environ["TZ"]
+    env.update(payload.pop("env", {}))
+    p_ = subprocess.Popen(wrap or ["sh", "-c", w36[0]["command"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=home)
+    p_.stdin.write(json.dumps(dict({"session_id": sid, "hook_event_name": "Stop"}, **payload))); p_.stdin.close()
+    return p_
+def end66(p_, limit=8):
+    try:
+        rc_ = p_.wait(limit)
+    except subprocess.TimeoutExpired:
+        p_.terminate()
+        return "still waiting"
+    return rc_, p_.stdout.read(), p_.stderr.read()
+def edit66(path, old, new):
+    text_ = read(path); assert old in text_
+    open(path + ".new", "w").write(text_.replace(old, new)); os.replace(path + ".new", path)
+QUIET = (0, "", "")
+sid, path = lead66("late", f"- cart tests (subagent) · working · expect {hm66(-20)}", f"- mail · done · expect {hm66(-60)}", "- copy · working")
+r = end66(start66(sid))
+check("66 a helper past expect + 10: exit 2, the text on stderr, nothing on stdout", r[0] == 2 and r[1] == "" and f"OVERDUE: cart tests (subagent) (expected {hm66(-20)})" in r[2]
+      and "mail" not in r[2] and "not a message from the user" in r[2] and len(r[2].encode()) < 700, r)
+wake66 = r[2]
+print("      the wake-up: " + wake66.strip().replace("\n", "\n      "))
+r = [end66(start66(sid)), end66(start66(sid))]
+check("66 once per expect time: the next two turn ends are silent", r == [QUIET] * 2, r)
+edit66(path, f"working · expect {hm66(-20)}", f"working · expect {hm66(-15)}")
+r = [end66(start66(sid)), end66(start66(sid))]
+check("66 a new expect time counts as new, once", r[0][0] == 2 and hm66(-15) in r[0][2] and r[1] == QUIET, r)
+notice66 = f"<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command \"Stop\": {wake66}\n</system-reminder>"
+o66 = run(HOOK, ["prompt"], stdin=json.dumps({"session_id": sid, "prompt": notice66}))[1]
+hook("prompt", {"session_id": sid, "prompt": notice66 + "\nalso make it blue"})
+check("66 the wake-up is not saved as the user's message (words added to it are), nor said twice", "OVERDUE" not in o66
+      and iread(os.path.join(os.path.dirname(path), "inbox.md")).count("Stop hook feedback") == 1 and "also make it blue" in iread(os.path.join(os.path.dirname(path), "inbox.md")), o66)
+def other66(n):
+    if n == "stranger":
+        return end66(start66("stranger-6666-1111"))
+    if n == "helper":
+        return end66(start66(lead66("helper", f"- a · working · expect {hm66(-20)}")[0], agent_id="ag1"))
+    if n == "nobody":
+        return end66(start66(lead66("nobody", f"- a · waiting · expect {hm66(-20)}", "- b · working")[0]))
+    if n == "crash":
+        return end66(start66(lead66("crash", f"- a · working · expect {hm66(-20)}")[0], env={"ORCH_TEST_FAIL": "wait"}))
+    if n == "badstate":
+        s_, p_ = lead66("badstate", f"- a · working · expect {hm66(-20)}")
+        open(os.path.join(os.path.dirname(p_), ".wait.json"), "w").write("[1")
+        return end66(start66(s_))
+    if n == "noplugin":
+        return end66(start66(lead66("noplugin", f"- a · working · expect {hm66(-20)}")[0], env={"CLAUDE_PLUGIN_ROOT": home + "/gone"}))
+    if n == "finished":  # on time while it waits, then its job ends
+        s_, p_ = lead66("finished", f"- a · working · expect {hm66(0)}")
+        w_ = start66(s_); time.sleep(1.2); first = w_.poll(); edit66(p_, "working", "done")
+        return first, end66(w_)
+    if n == "gone":
+        s_, p_ = lead66("gone", f"- a · working · expect {hm66(0)}")
+        w_ = start66(s_); time.sleep(1.2); first = w_.poll(); os.remove(p_)
+        return first, end66(w_)
+    if n == "during":  # not late when it starts, late a moment later, without a new turn
+        s_, p_ = lead66("during", f"- a · working · expect {hm66(0)}")
+        off = (int(T66) // 60 * 60 + 600 - T66) / 60 - 2 / 60
+        w_ = start66(s_, now=off); time.sleep(0.8)
+        return w_.poll(), end66(w_)
+    if n == "night":  # seen at 0, the lid closed for 16 hours: more than the 12 hours a time without a date can tell
+        s_, p_ = lead66("night", f"- a · working · expect {hm66(5)}")
+        w_ = start66(s_); time.sleep(1.2); w_.terminate(); w_.wait()
+        return end66(start66(s_, now=970))
+    if n == "newer":
+        s_, p_ = lead66("newer", f"- a · working · expect {hm66(0)}")
+        a_ = start66(s_); time.sleep(1.2); b_ = start66(s_)
+        r_ = end66(a_), b_.poll()
+        edit66(p_, "working", "done")
+        return r_ + (end66(b_),)
+    if n == "resume":  # a resume leaves a wake-up that runs alone, and starts one when there is none
+        s_, p_ = lead66("resume", f"- a · working · expect {hm66(0)}")
+        a_ = start66(s_); time.sleep(1.2)
+        r_ = (end66(start66(s_, hook_event_name="SessionStart", source="resume")), a_.poll())
+        edit66(p_, "working", "done"); end66(a_)
+        edit66(p_, "done", "working"); edit66(p_, hm66(0), hm66(-30))
+        return r_ + (end66(start66(s_, hook_event_name="SessionStart", source="resume"))[0],)
+    if n == "busy":  # a turn runs: the ledger isn't saved yet, so hold it back; the end of the turn, or 15 min, lets it go
+        s_, p_ = lead66("busy", f"- a · working · expect {hm66(0)}")
+        off = (int(T66) // 60 * 60 + 600 - T66) / 60 - 2 / 60
+        a_ = start66(s_, now=off); time.sleep(0.8)
+        run(HOOK, ["prompt"], stdin=json.dumps({"session_id": s_, "prompt": "hello"}), extra={"ORCH_TEST_NOW": str(T66 + off * 60)})
+        time.sleep(3)
+        return a_.poll(), end66(start66(s_, now=off + 1))[0], end66(a_)
+    if n == "orphan":  # the app dies: its hook must not live on
+        s_, p_ = lead66("orphan", f"- a · working · expect {hm66(0)}")
+        a_ = start66(s_, wrap=[sys.executable, "-c", "import subprocess, sys, time; subprocess.Popen(['sh', '-c', sys.argv[1]]); time.sleep(60)", w36[0]["command"]])
+        time.sleep(1.5)
+        pid_ = json.loads(read(os.path.join(os.path.dirname(p_), ".wait.json")))["pid"]
+        def there():
+            return subprocess.run(["ps", "-o", "stat=", "-p", str(pid_)], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")
+        was = there(); a_.kill(); a_.wait(); time.sleep(1.5)
+        return was, there()
+names66 = ["stranger", "helper", "nobody", "crash", "badstate", "noplugin", "finished", "gone", "during", "night", "newer", "resume", "busy", "orphan"]
+with ThreadPoolExecutor(7) as pool:
+    got66 = dict(zip(names66, pool.map(other66, names66)))
+check("66 another session, a helper's own turn, nobody at work with a time, a crash, a missing plugin folder: exit 0, silent",
+      all(got66[n] == QUIET for n in ("stranger", "helper", "nobody", "crash", "noplugin")), got66)
+check("66 a broken state file: it still wakes", got66["badstate"][0] == 2, got66["badstate"])
+check("66 the job ends or the ledger goes while it waits: it leaves, silent", got66["finished"] == (None, QUIET) and got66["gone"] == (None, QUIET), (got66["finished"], got66["gone"]))
+check("66 a helper that becomes late while the lead is idle wakes it", got66["during"][0] is None and got66["during"][1][0] == 2, got66["during"])
+check("66 16 hours with the lid closed: still late, not 'not yet'", got66["night"][0] == 2, got66["night"])
+check("66 a newer wake-up makes the older one leave quietly", got66["newer"] == (QUIET, None, QUIET), got66["newer"])
+check("66 a resume: silent next to a running one, else it wakes", got66["resume"] == (QUIET, None, 2), got66["resume"])
+check("66 held back while a turn runs, told right after it, once", got66["busy"] == (None, 2, QUIET), got66["busy"])
+check("66 the app is gone: the hook leaves too", got66["orphan"] == (True, False), got66["orphan"])
+sid, path = lead66("timer", f"- a · working · expect {hm66(0)}")
+p_ = subprocess.Popen([sys.executable, "-I", HOOK, "late", "wait-timer", "--after", "0.05"], stdout=subprocess.PIPE, text=True,
+                      env={"HOME": home, "PATH": os.environ["PATH"], "ORCH_TEST_POLL": "0.2", "ORCH_TEST_NOW": str(T66 + 630),
+                           **{k: os.environ[k] for k in ("TZ",) if k in os.environ}})
+time.sleep(1); edit66(path, "- a ·", "- b ·")
+o_ = p_.communicate(timeout=10)[0]
+check("66 late --after reads the ledger while it waits, and prints at its time", "OVERDUE: b " in o_, o_)
+run(HOOK, ["late", "wait-timer"])
+check("66 docs: the playbook says what wakes the lead, from which version, and that a closed lid stops everything",
+      all(w in play55 for w in ("asyncRewake", "2.1.70", "With the lid closed nothing runs", "late <slug> --after")))
 
 
 shutil.rmtree(home)

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.0 (2026-12-23)
+
+- **One picture before a layout is built.** A layout you describe, or show by pointing at another page, comes back as one quick picture first. It is built once you say it's right. Text, a single value, fixes and small tweaks are still built at once.
+- **Fewer status updates.** Claude writes to you and to the What's running page when a job starts, ends or needs you, or when something on the page would be wrong. No rewording of lines that are still true.
+- **A stalled helper wakes Claude by itself**, once, 10 minutes after its expected time. Before, you only got a notification. With the lid closed nothing runs; Claude is woken within about half a minute of the computer waking. Needs Claude Code 2.1.70 or later, on macOS or Linux.
+- **Claude's own ideas are marked "not asked for"** before they are drawn, and are built only on your yes.
+- **Every link says "practice" or "live"**, so a test page is never mistaken for the real one.
+- The page check asks about a session row only when the row is new or its status changed.
+- What's running page: old lines no longer stay beside new ones about the same work. When a message changes a piece of work, Claude reads every open line first, updates, folds or deletes those about the same subject, then adds at most one new line.
+- When Claude adds a plan line or gives one a new title, the tool hook names the other open lines at once, with their age from a day on, so old ones go while the turn still runs. It costs no extra turn.
+- If a new line and an old one still share a telling word at the end of the reply, the hook asks Claude once to look at the old one. Each pair is named once, ever. It compares words, so it can miss a match or name a line that is fine.
+- For this the hook keeps a copy of the page's plan beside the ledger (`.plan-copy.json`), on this computer only.
+- Hands-on calls sent at the same moment are now all counted.
+- Start a new session after updating, so the new hooks are loaded.
+
 ## 1.4.3 (2026-12-22)
 
 - Two copies of the plugin loaded in one session no longer double anything: each tool reminder prints once and each hands-on call counts once.
