@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 (2026-12-23)
+
+- **A small fix gets one check round, 15 minutes at most.** When the time is up, or the fault is still there after one correction, Claude tells you what works, what doesn't and what comes next, and starts no new round. Payments, sign-in and customer data can get more.
+- **A check of a fix starts from your words and screenshot.** The helper first makes the fault happen on the same kind of device and size, then shows it gone. If it can't make it happen, it says "could not reproduce" instead of reporting a pass.
+- **Fewer "hand this to a helper" reminders.** They come at 5, 10 and 20 hands-on calls in a turn, not on every call from the 10th. Each is one line and names what to hand over, for example "browser steps (6), test runs (3)".
+- **Your questions don't get lost.** A question Claude can't answer at once goes in the ledger as `[question]`. You get the answer the same day, or are told when it will come. On the first message of a new day, the hook names the ones still open. It sees only questions Claude tagged.
+- Start a new session after updating, so the new hooks are loaded.
+
 ## 1.5.0 (2026-12-23)
 
 - **One picture before a layout is built.** A layout you describe, or show by pointing at another page, comes back as one quick picture first. It is built once you say it's right. Text, a single value, fixes and small tweaks are still built at once.

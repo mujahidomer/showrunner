@@ -14,7 +14,7 @@ Orchestrator ledger. Rules: the `orchestrator` skill (its `SKILL.md`). Short: ab
 <What "finished" means for this piece, in 1–2 lines.>
 
 ## Asks
-<!-- One line per ask, at most ~200 characters: - **Short title (date asked):** [tag] where it stands · pic: /abs/path.png. Tags: [todo], [working], [needs you], [review], [done]. The full words stay in inbox.md. [review] = the user has seen the checked result; it becomes [done] when they reply about it or move on without objecting, and the hook closes it after 24 h. Only the user parks or drops one. -->
+<!-- One line per ask, at most ~200 characters: - **Short title (date asked):** [tag] where it stands · pic: /abs/path.png. Tags: [todo], [working], [needs you], [question], [review], [done]. [question] = the user asked something not answered yet: answer it the same day, or tell them when and write [question YYYY-MM-DD]. The full words stay in inbox.md. [review] = the user has seen the checked result; it becomes [done] when they reply about it or move on without objecting, and the hook closes it after 24 h. Only the user parks or drops one. -->
 
 ## Now
 

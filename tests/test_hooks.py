@@ -1100,8 +1100,13 @@ check("46 calls 1-4: no output", r[:4] == [""] * 4, r[:4])
 check("46 the 5th hands-on call: finish if nearly done, otherwise showrunner:runner", "5 hands-on calls" in r5
       and "nearly done" in r5 and "showrunner:runner" in r5 and len(r5.encode()) <= 300, r5)
 check("46 calls 6-9: quiet", r[5:9] == [""] * 4, r[5:9])
-check("46 the 10th and 11th: the firm reminder each time", "HANDS-ON #10" in r10 and "HANDS-ON #11" in r[10]
-      and len(r10.encode()) <= 300, r[9:])
+check("46 the 10th: the firm reminder; the 11th: quiet", "HANDS-ON #10" in r10 and r[10] == "" and len(r10.encode()) <= 300, r[9:])
+r = turn(WORK * 5)
+check("46 25 calls: a line at exactly 5, 10 and 20, each one short line", [i + 1 for i, x in enumerate(r) if x] == [5, 10, 20]
+      and all("\n" not in x and len(x.encode()) <= 160 for x in r if x), r)
+r = turn([WORK[0]] * 25)
+r2 = turn([WORK[0]] * 5)
+check("46 after a turn of 25, a new prompt starts again at 5", [i + 1 for i, x in enumerate(r2) if x] == [5] and "5 hands-on" in r2[4], r2)
 r = turn([("Bash", {"command": "ls"})] * 5)
 check("46 a new prompt starts the count again", r[:4] == [""] * 4 and "5 hands-on" in r[4], r)
 SHOT = ("mcp__Claude_Browser__computer", {"action": "screenshot"})
@@ -1121,6 +1126,22 @@ r = turn(WORK[:4] + [PIC] * 8 + WORK[:1])
 check("46 picture Reads never count, and no text comes right after one", r[:12] == [""] * 12 and "5 hands-on" in r[12], r)
 r = turn(WORK * 2 + [PIC])
 check("46 a picture Read past the 10th call: still no text", "HANDS-ON #10" in r[9] and r[10] == "", r[9:])
+def bash(*cmds):
+    return [("Bash", {"command": c}) for c in cmds]
+CLICK = ("mcp__Claude_Browser__computer", {"action": "left_click"})
+TAP = ("mcp__Claude_Code_iOS_Simulator__control", {"action": "tap"})
+r = turn([CLICK] * 4 + WORK[:1] + WORK[1:2] * 5 + bash("cd /repo && npx vitest run a.test.ts", "CI=1 pytest -q | tail -5") * 4 + [CLICK] * 2)
+check("46 each line names the calls since the last one, the biggest first",
+      "the browser steps (4), test runs (1)." in r[4] and "the file edits (5)." in r[9] and "the test runs (8), browser steps (2)." in r[19], [r[4], r[9], r[19]])
+for what, calls in (("app steps", [TAP] * 5), ("builds and checks", bash("npm run build", "npx tsc --noEmit", "pnpm lint", "make", "cargo build")),
+                    ("test runs", bash("npm test", "npm run test:unit", "python3 tests/test_a.py", "TZ=UTC go test ./...", "npx playwright test")),
+                    ("browser steps", bash("npx playwright screenshot http://localhost:3000 a.png") * 5),
+                    ("file searches and reading", bash("grep -rn 'npm test' .", "cat pytest.ini", "ls", "D=/repo; sed -n 1,9p a.md", "cd /repo && find . -name '*.ts' | head")),
+                    ("scripts", bash("python3 - <<'E'\nmake it\nE", "node a.js", "python3 b.py | tail -3", "bash c.sh", "python3 -c 'print(1); git x'")),
+                    ("git steps", bash("git commit -m \"fix; pytest\"", "gh pr view 1", "cd /repo && git status", "git log | cat", "git diff")),
+                    ("shell commands", bash("echo npm test", "mkdir x", "cp a b", "sleep 1", "ps aux"))):
+    r = turn(calls)
+    check(f"46 named as {what}", f"the {what} (5)." in r[4], r[4])
 own = turn([("Edit", {"file_path": HL}), ("Bash", {"command": "python3 -I /x/scripts/ledger-hook.py late hands-piece --after 20"}),
             ("Read", {"file_path": "/repo/a.ts"}), ("Grep", {"pattern": "x"}), ("Agent", {"prompt": "x"})] + WORK[:4])
 check("46 ledger edits, ledger-hook commands, text Reads, Grep and Agent don't count", own == [""] * 9, own)
@@ -1147,6 +1168,33 @@ check("46b the lead judges each named spot from the picture; briefs list the spo
       "one line per spot" in docs["SKILL.md"] and "Spots named:" in docs["templates/brief.md"]
       and "`spot (width) -> /abs/after.png -> what is seen" in docs["agents/runner.md"], "")
 check("46b 'Fits, no overflow' is not a pass: playbook and runner", all("Fits, no overflow" in docs[f] for f in ("playbook.md", "agents/runner.md")), "")
+
+# 46c the user's questions: named once, on the first message of a new day, only when the lead tagged them
+QS = "qqqqqqqq-1111-2222"
+QL, _ = fresh("question-piece", [QS])
+D46 = time.mktime((2026, 3, 10, 9, 0, 0, 0, 0, -1))
+def day46(asks, day, prompt="go on"):
+    text = f"<!-- orchestrator-sessions: {QS} -->\n# Question piece\n\n## Setup\n- Status: active · Pruned: 2026-03-09\n\n## Asks\n{asks}\n\n## Now\n"
+    open(QL, "w").write(text)
+    return run(HOOK, ["prompt"], stdin=json.dumps({"session_id": QS, "prompt": prompt}), extra={"ORCH_TEST_NOW": str(D46 + day * 86400)})[1]
+Q1 = "- **Can guests pay later? (9 Mar):** [question] needs the bank's answer"
+o = day46(Q1, 0)
+check("46c a question still open on a new day: named once", "UNANSWERED: Can guests pay later? (9 Mar). Answer now" in o and o.count("UNANSWERED") == 1, o)
+check("46c later the same day: silent", "UNANSWERED" not in day46(Q1, 0) and "UNANSWERED" not in day46(Q1 + "\n- **New (10 Mar):** [question] x", 0))
+check("46c the next day: named again", "UNANSWERED" in day46(Q1, 1))
+check("46c promised for a later day: silent until then", "UNANSWERED" not in day46(Q1.replace("[question]", "[question 2026-03-13]"), 2)
+      and "UNANSWERED" in day46(Q1.replace("[question]", "[question 2026-03-13]"), 3))
+o = day46("- **Is it live? (9 Mar):** [working] a question about the menu\n- **Old (9 Mar):** [question] [done] yes\n- [todo] what is the question?\n<!-- [question] = x -->\n  - [question] a note", 4)
+check("46c no tag, answered, a comment or a sub-note: silent", "UNANSWERED" not in o and "New day" in o, o)
+o = day46("\n".join(f"- **{'Long question ' * 8}{i}:** [question] x" for i in range(9)), 5, "status?")
+check("46c many long ones: three and a count, the other lines uncut, all under 1 KB", "(+6 more)" in o and "STATUS ASK" in o and len(o.encode()) <= 1024, o)
+lt46 = read(os.path.join(SKILL, "templates", "ledger.md"))
+check("46c docs: the tag is in SKILL.md and the ledger template", all("[question YYYY-MM-DD]" in t for t in (docs["SKILL.md"], lt46)))
+check("46c docs: one check round of 15 minutes, more only for payments, sign-in and customer data: lead and helper",
+      all("one check round" in docs[f] or "one round, 15 minutes" in docs[f] for f in ("SKILL.md", "playbook.md", "agents/runner.md"))
+      and all("15" in docs[f] and re.search(r"payments, sign-in (?:and|or) customer data", docs[f], re.I) for f in ("SKILL.md", "playbook.md", "agents/runner.md")))
+check("46c docs: a fix's check makes the fault happen first; not reproduced is never a pass",
+      "make the fault happen" in docs["SKILL.md"] and all("could not reproduce" in docs[f] for f in ("playbook.md", "agents/runner.md", "templates/brief.md")))
 
 # 47 connector use log: switches are account-wide, so off only when no session used one in 2 h
 CJ = os.path.join(ROOT, ".connectors.json")

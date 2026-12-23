@@ -7,14 +7,15 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
   prompt      UserPromptSubmit: save the message to inbox.md, then print, only when something
               changed, the open asks, an OVERDUE line for a late helper and one daily note
               (at most 300 characters). It also tidies the ledger: [done] asks and [review]
-              asks older than 24 h move to archive.md; Decisions keep the last 10.
+              asks older than 24 h move to archive.md; Decisions keep the last 10. With the daily
+              note, one line names the user's questions ([question] asks) still unanswered.
   precompact  PreCompact: tell the compaction summary what an orchestrator must keep.
   subagent    SubagentStart: give the helper rules to every subagent of an orchestrator.
   pretool     PreToolUse, Read and SendUserFile, lead only: a Read of a picture over 1600 px
               reads a downscaled copy instead (macOS sips; elsewhere the original is read), and
               sending a picture the lead never opened is refused.
   posttool    PostToolUse, lead only: count its own hands-on calls since the last prompt; the
-              5th gets a reminder to hand the rest to a helper, from the 10th a firmer one.
+              5th, 10th and 20th get one line naming what to hand to a helper; all others nothing.
               Reads never count. It never blocks. It also keeps the "What's running" page honest,
               for the page named on the ledger's Setup line only: after the lead starts a helper or
               session, a reminder to write its row; after a db_write to that page, a warning when a
@@ -92,6 +93,7 @@ DUE = re.compile(r"\bdue\s+(\d{1,2}):(\d{2})\b", re.I)          # older ledgers:
 EXPECT = re.compile(r"\bexpect\s+(\d{1,2}):(\d{2})\b", re.I)    # start + Expected; late 10 min after
 GRACE_MIN = 10
 REVIEW_HOURS = 24
+QUESTION_TAG = re.compile(r"\[question(?:\s+(\d{4}-\d{2}-\d{2}))?\]", re.I)  # the date: when the answer was promised
 DECISIONS_KEEP = 10
 INBOX_OLD_KEEP = 2000      # lines; never drops a message from the last KEEP_DAYS
 KEEP_DAYS = 30
@@ -165,7 +167,18 @@ HANDS_TOOLS = ("Bash", "Edit", "Write", "MultiEdit", "NotebookEdit")
 SCREEN_TOOL = re.compile(r"^mcp__(?:Claude_Browser|claude-in-chrome|computer-use|Claude_Code_iOS_Simulator|"
                          r"remote-devices)__|screenshot", re.I)  # tool names only: a command is never searched for the word
 OWN_FILES = re.compile(r"(?:ledger-hook\.py|ctx\.py|watchdog\.py|/\.claude/orchestrators/|docs/dev/(?:ledger|sources)\.md)")
-HANDS_SOFT, HANDS_HARD = 5, 10
+HANDS_AT = (5, 10, 20)     # the only calls of a turn that get a line
+# What a command is, by the first words of each of its parts (quoted text is dropped first)
+RUNS = r"(?:(?:npx|bunx|uvx|(?:npm|pnpm|yarn|bun) (?:run |exec )?|(?:uv|poetry) run |python3? -m )\s*)?"
+HANDS_KINDS = (
+    ("browser steps", re.compile(RUNS + r"playwright (?!test\b)")),
+    ("test runs", re.compile(RUNS + r"(?:test\b|jest\b|vitest\b|pytest\b|unittest\b|playwright test\b|cypress run\b)"
+                             r"|(?:go|cargo|swift|make|mvn|gradle|\./gradlew) test\b|python3? (?:-\S+ )*(?:\S*/)?test_\S+\.py\b")),
+    ("builds and checks", re.compile(RUNS + r"(?:build|lint|typecheck|type-check|tsc|eslint)\b|(?:go|cargo|swift) build\b|make\b|xcodebuild\b")),
+    ("git steps", re.compile(r"(?:git|gh) ")),
+    ("scripts", re.compile(r"(?:python3?|node|bun|deno|ruby|sh|bash) ")),
+    ("file searches and reading", re.compile(r"(?:grep|rg|cat|sed|ls|find|head|tail|wc|awk|jq)\b")),
+)
 HANDS_WAIT = 1             # seconds to wait for the counter's lock, then count without it
 # The "What's running" page: its line in the ledger's Setup section
 PAGE_LINE = re.compile(r"^- What['\u2019]s running page:[ \t]*(https://\S+).*?\bslug:[ \t]*`?"
@@ -696,6 +709,21 @@ def open_asks(text):
     return asks
 
 
+def questions_line(text):
+    """The user's questions still open, for the first message of a day: a [question] ask was there before
+    today; one with a promised day waits for that day. Only the lead's own tag counts, so no guessing."""
+    late = []
+    for line in section(text, "Asks").splitlines():
+        m = QUESTION_TAG.search(line)
+        if m and re.match(r"(?:[-*+]|\d+[.)])\s", line) and not CLOSED_TAG.search(line) and (m.group(1) or "") <= TODAY:
+            t = re.search(r"\*\*(.+?)\*\*", line)
+            late.append((t.group(1) if t else QUESTION_TAG.sub("", line)[2:]).strip().rstrip(":")[:TITLE_CAP])
+    if not late:
+        return ""
+    more = f" (+{len(late) - 3} more)" if len(late) > 3 else ""
+    return f"UNANSWERED: {'; '.join(late[:3])}{more}. Answer now, or tell the user when."
+
+
 def expects(text, now):
     """(title, label, due) of each Sessions line that is still working and has a time; due = the moment it
     counts as late, in seconds. `expect HH:MM` (start + the brief's Expected) is late GRACE_MIN minutes
@@ -1181,14 +1209,15 @@ def cmd_prompt():
     if "prompt" in data and from_user(prompt) and STATUS_ASK.search(prompt[:400]):
         out.insert(0, STATUS_LINE)
     out.extend(overdue_due(folder, text))
-    size = len(text.encode("utf-8"))
+    size, asked = len(text.encode("utf-8")), ""
     if size > LEDGER_LIMIT:
         out.append("Over 30 KB: move done items to archive.md.")
     m = re.search(r"Pruned:\s*(\d{4}-\d{2}-\d{2})", text)
     if (not m or m.group(1) < TODAY) and first_today(folder):
         out.append("New day (once): one ask to archive finished sessions, get_usage once, set Pruned: " + TODAY + "."
                    + (f" Ledger {kb(size)} KB, aim 4." if LEDGER_TARGET < size <= LEDGER_LIMIT else ""))
-    print_prompt(out, folder, data)
+        asked = questions_line(text)
+    print_prompt(out, folder, data, asked)
 
 
 def changed_marker(mark, value):
@@ -1548,14 +1577,29 @@ def is_hands_on(tool, inp):
     return False
 
 
-def hands_message(n):
-    if n >= HANDS_HARD:
-        return (f"HANDS-ON #{n} THIS TURN: stop doing it here. Brief {agent_name('runner')} with what is left now; "
-                "every call here is re-sent on every turn (SKILL rule 2).")
-    if n == HANDS_SOFT:
-        return (f"{n} hands-on calls this turn: finish it here if it is nearly done, otherwise hand the rest to "
-                f"{agent_name('runner')} (SKILL rule 2).")
-    return ""
+def hands_kind(tool, inp):
+    """What to call this hands-on call in the reminder."""
+    if SCREEN_TOOL.search(tool):
+        return "browser steps" if "Simulator" not in tool and "computer-use" not in tool else "app steps"
+    if tool != "Bash":
+        return "file edits"
+    cmd = re.sub(r"'[^']*'|\"[^\"]*\"", "''", str(inp.get("command") or "")[:4000].split("<<")[0])
+    parts = [re.sub(r"^(?:\w+=\S* )+", "", p.strip()) for p in re.split(r"&&|\|\||[;|\n]", cmd)]
+    for name, what in HANDS_KINDS:
+        if any(what.match(p) for p in parts):
+            return name
+    return "shell commands"
+
+
+def hands_message(n, kinds):
+    """One line at the 5th, 10th and 20th call of a turn, naming the kinds of calls since the last one."""
+    if n not in HANDS_AT:
+        return ""
+    top = sorted(kinds.items(), key=lambda k: (k[0] == "shell commands", -k[1]))[:2]  # the vaguest name last
+    what = ", ".join(f"{name} ({c})" for name, c in top)
+    if n == HANDS_AT[0]:
+        return f"{n} hands-on calls this turn: finish here if nearly done, else hand {agent_name('runner')} the {what}."
+    return f"HANDS-ON #{n} THIS TURN: stop here and brief {agent_name('runner')} with the {what}."
 
 
 def count_hands(data):
@@ -1563,25 +1607,28 @@ def count_hands(data):
     if data.get("agent_id"):  # a subagent's calls are the work being handed off
         return ""
     tool = str(data.get("tool_name") or "")
-    if not is_hands_on(tool, data.get("tool_input") or {}):
+    inp = data.get("tool_input") or {}
+    if not is_hands_on(tool, inp):
         return ""
     hits = find_hits(data, local=True)
     if not hits:
         return ""
     path = hands_file(alert_folder(hits[0]))
     sid = str(data.get("session_id") or "")
-    n = 0
+    n, kinds, kind = 0, {}, hands_kind(tool, inp)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with Lock(os.path.dirname(path), wait=HANDS_WAIT, soft=True):  # calls sent together must each count
         try:
             held = json.loads(read(path))
             if held.get("sid") == sid:
                 n = int(held.get("n") or 0)
+                kinds = {str(k): int(c) for k, c in (held.get("kinds") or {}).items()}
         except (OSError, ValueError, AttributeError, TypeError):
             pass
         n += 1
-        write(path, json.dumps({"sid": sid, "n": n}), 0o600)
-    return hands_message(n)
+        kinds[kind] = kinds.get(kind, 0) + 1
+        write(path, json.dumps({"sid": sid, "n": n, "kinds": {} if n in HANDS_AT else kinds}), 0o600)
+    return hands_message(n, kinds)
 
 
 def conn_path():
@@ -1797,10 +1844,10 @@ def conn_told(folder, sid, mark=False):
     return sid in told
 
 
-def print_prompt(out, folder, data):
-    """The prompt hook's lines (PROMPT_CAP), then the connector line, at most once per CONN_IDLE per
+def print_prompt(out, folder, data, asked=""):
+    """The prompt hook's lines (PROMPT_CAP), the unanswered questions, then the connector line, at most once per CONN_IDLE per
     session and only when it fits whole. Nothing idle: nothing printed."""
-    text = "\n".join(out)[:PROMPT_CAP]
+    text = "\n".join(t for t in ("\n".join(out)[:PROMPT_CAP], asked) if t)
     try:
         sid = str(data.get("session_id") or "")
         line = "" if conn_told(folder, sid) else connectors_line(start=False)

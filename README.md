@@ -99,7 +99,7 @@ In a session that is not an orchestrator they print nothing and save nothing. Th
 | While a helper works | Watches the clock in the background and wakes Claude once when a helper is 10 minutes late (Claude Code 2.1.70 or later, macOS and Linux) |
 | Claude reads a picture over 1600 px (macOS) | Makes a smaller copy and reads that one, without a permission prompt for that read |
 | Claude sends you a picture | Refuses if Claude never opened it |
-| Claude uses a tool | Counts its own hands-on steps and reminds it to use a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time, old lines beside a new one) |
+| Claude uses a tool | Counts its own hands-on steps and, at 5, 10 and 20 in a turn, names what to hand to a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time, old lines beside a new one) |
 | Claude finishes a reply | If a job on the What's running page changed and its plan line didn't, or an old plan line looks like the same work as a new one, asks Claude once to fix that before it stops. Otherwise nothing |
 
 - **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; a session's transcript, for two things: its start after `/clear` or a resume, to find the ledger again, and its latest part when Claude sends you a picture, to see whether Claude opened that picture.

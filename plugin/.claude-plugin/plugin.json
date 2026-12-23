@@ -1,6 +1,6 @@
 {
   "name": "showrunner",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Run one long piece of work from one Claude Code session: it plans, briefs helpers, checks their work and keeps a ledger that survives compaction.",
   "author": {
     "name": "Mujahid Omer"
