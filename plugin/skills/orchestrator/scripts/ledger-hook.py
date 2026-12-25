@@ -9,11 +9,16 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
               (at most 300 characters). It also tidies the ledger: [done] asks and [review]
               asks older than 24 h move to archive.md; Decisions keep the last 10. With the daily
               note, one line names the user's questions ([question] asks) still unanswered.
+              3 or more open asks with one builder working: one line, start a second one or write why not
+              (see one_builder), again only when the count rises.
+              In a new desktop-app chat that is no orchestrator, its first message gets one line: look for
+              the earlier session that owns this work, by the steps in first-message.md (see new_chat).
   precompact  PreCompact: tell the compaction summary what an orchestrator must keep.
   subagent    SubagentStart: give the helper rules to every subagent of an orchestrator.
   pretool     PreToolUse, Read and SendUserFile, lead only: a Read of a picture over 1600 px
               reads a downscaled copy instead (macOS sips; elsewhere the original is read), and
-              sending a picture the lead never opened is refused.
+              sending a picture the lead never opened is refused. In any session, reading the plugin's own
+              first-message.md is allowed without a permission question.
   posttool    PostToolUse, lead only: count its own hands-on calls since the last prompt; the
               5th, 10th and 20th get one line naming what to hand to a helper; all others nothing.
               Reads never count. It never blocks. It also keeps the "What's running" page honest,
@@ -22,7 +27,8 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
               sessions/* row is new or has a new state without a plan/* item, or when a step's time is over 5 minutes
               off, and after a new or retitled plan line the other open lines, to fold or delete the
               old ones about the same work (from .plan-copy.json beside the ledger, a local copy of
-              the plan kept from the page's own db_ calls). A subagent shares the lead's session_id but carries an agent_id: its writes only
+              the plan kept from the page's own db_ calls). 3 or more plan items `working` for one job:
+              one line, again only when the count rises. A subagent shares the lead's session_id but carries an agent_id: its writes only
               get the time check.
   stop        Stop: hold the end of the turn once (never when stop_hook_active) when a row of that
               page is new or has a new state and no plan item changed, or when the lead wrote a new or retitled
@@ -38,9 +44,12 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
 Commands the lead runs:
   init <slug> [title] [--move]   Create ROOT/<slug>/ from the templates (if new) and register
               this session in it. One session, one ledger: --move takes it out of any other
-              first. For an existing ledger it then prints the ledger.
+              first. For an existing ledger it then prints the ledger. It says so when another session
+              started this one (sub-sessions may be refused) and when a new ledger's folder has no git.
   find <words...>                List ledgers whose title, goal or asks match any word.
   inbox [n]                      Print the last n saved messages (default 15).
+  pass-on <slug>                 Save the request on stdin in that orchestrator's inbox, marked as from another
+              chat; its prompt hook shows it once, on its next turn.
   late [slug] [--after <min>]    Print OVERDUE lines, or "on time"; --after waits first, so it
               can run in the background as a wake-up timer.
   connectors [name]              Whether another session used it in the last 2 h; no name: last use
@@ -55,12 +64,16 @@ registered, in the ledger's registration line (<!-- orchestrator-sessions: id id
 first lines) or in sessions.txt beside it. Environment ids are never trusted in hooks: a
 `claude -p` started from an orchestrator's shell inherits them. After /clear or a resume the
 start hook registers the new session_id when it can tell for certain which ledger it belongs to.
-Every other session gets no output and no file is written, unless the profile switches on one
+Every other session gets no output and no file is written, except the line on the first message
+of a new chat (and its short-lived marker in the temp folder), unless the profile switches on one
 of the options below.
 
 Optional profile: ROOT/profile.md, free text the user writes. The start hook prints it; its
 "## For helpers" section goes to subagents. The hooks also look for these lines in it:
   What's running page: off             No page: the hooks never mention or check it (default: on).
+  Find earlier sessions: off           No line on the first message of a new chat (default: on).
+  Archive new chats after hand-over: yes   Claude archives the new chat without asking, once the
+                                       earlier session works on the request.
   Track connectors: yes                Log which connectors any session uses (.connectors.json)
                                        and tell the lead to switch off, for the whole account,
                                        the ones no session on this computer used in 2 h.
@@ -191,9 +204,11 @@ PAGE_READ = re.compile(r"^mcp__.+__db_(list|get|query)$")
 PAGE_EDIT = re.compile(r"^mcp__.+__db_str_replace$")
 # The copy of its plan: a new line is compared with the other open ones
 PLAN_OPEN = ("working", "needs", "waiting", "blocked", "todo")
-PLAN_FIELDS = ("text", "now", "waiting_for", "status")
+PLAN_FIELDS = ("text", "now", "waiting_for", "status", "job")
 PLAN_DAY = 24 * 3600       # from this age on, the note says how old a line is
 PLAN_NOTE_NAMES, PLAN_HOLD_NAMES = 12, 6
+CROWD = 3                  # open asks on one builder, or `working` plan items of one job, that get a line
+CROWD_CAP = 330            # bytes of the plan's line
 # Words that tell no two lines apart: grammar, time, and the words any plan uses about its work
 PLAN_COMMON = """
 about above across after again against ahead all almost alone along already also although always and another any anyone anything
@@ -709,6 +724,66 @@ def open_asks(text):
     return asks
 
 
+NOT_BUILD = re.compile(r"\[(?:needs|question|blocked|waiting)\b[^\]]*\]", re.I)  # nothing a builder could start now
+NO_BUILDER = re.compile(r"\b(?:check(?:er|s|ing)?|research(?:er)?|design(?:er)?|watcher)\b", re.I)
+WHY_ONE = re.compile(r"\bone builder:\s*(?![<\s])\S", re.I)  # the written reason; the template's <why> is none
+
+
+def one_builder(text):
+    """(key, name, open asks) when CROWD or more asks a builder could work on are open and exactly one builder
+    works, with no `one builder: <why>` on its Sessions line. (None, None, n) under CROWD asks; else None.
+    Asks: every open one but [needs you], [question], [blocked] and [waiting]. Builders: Sessions lines with the
+    status `working`, except checkers, researchers and designers (by name, unless it also says build)."""
+    n = 0
+    for line in section(text, "Asks").splitlines():
+        if re.match(r"(?:[-*+]|\d+[.)])\s+\S", line) and not CLOSED_TAG.search(line) and not NOT_BUILD.search(line):
+            n += 1
+    if n < CROWD:
+        return None, None, n
+    found = []
+    for line in section(text, "Sessions").splitlines():
+        m = re.match(r"\s*(?:[-*+]|\d+[.)])\s+(.+)", line)
+        if not m or DONE_TAG.search(line) or not re.search(r"(?:·|\||\s[-\u2013\u2014]|:)\s*[*\[]*working\b", m.group(1), re.I):
+            continue
+        link = re.match(r"\W*\[([^\]]+)\]\(#([^)\s]+)\)", m.group(1))
+        name = (link.group(1) if link else m.group(1).split(" · ")[0]).strip("* ")[:TITLE_CAP]
+        if not NO_BUILDER.search(name) or re.search(r"\bbuild", name, re.I):
+            found.append((link.group(2) if link else name, name, line))
+    if len(found) != 1 or WHY_ONE.search(found[0][2]):
+        return None
+    return found[0][0], found[0][1], n
+
+
+def crowd_new(told, key, n):
+    """True when this many is more than was last told for this builder or job."""
+    return n >= CROWD and n > (told.get(key) if isinstance(told.get(key), int) else 0)
+
+
+def one_builder_line(folder, text, room):
+    """The prompt hook's line for one_builder, once per builder until the count rises (.one-builder beside
+    the ledger). Under CROWD open asks it starts afresh. Too little room in this output: next time."""
+    got, mark = one_builder(text), os.path.join(folder, ".one-builder")
+    if not got:
+        return ""
+    key, name, n = got
+    if not key:
+        if os.path.exists(mark):
+            os.remove(mark)
+        return ""
+    try:
+        told = json.loads(read(mark))
+        told = told if isinstance(told, dict) else {}
+    except (OSError, ValueError):
+        told = {}
+    line = (f"ONE BUILDER: {n} open asks, only {name} is building. Start a second builder now for what is independent "
+            "(playbook *Working side by side*), or tell the user why not and add `· one builder: <why>` to its Sessions "
+            "line. A shared simulator or build is no reason: code is written side by side.")
+    if not crowd_new(told, key, n) or len(line.encode()) > room:
+        return ""
+    write(mark, json.dumps({key: n}), 0o600)
+    return line
+
+
 def questions_line(text):
     """The user's questions still open, for the first message of a day: a [question] ask was there before
     today; one with a promised day waits for that day. Only the lead's own tag counts, so no guessing."""
@@ -799,6 +874,31 @@ def inbox_lines(folder):
         return [l for l in read(inbox_file(folder)).splitlines() if INBOX_LINE.match(l)]
     except OSError:
         return []
+
+
+PASS_TAG = "passed"  # inbox lines another chat left with `pass-on`
+
+
+def passed_news(folder):
+    """One line for requests another chat saved here since this was last called (printed once)."""
+    lines = [parse_inbox(l) for l in inbox_lines(folder)]
+    lines = [(stamp, text) for stamp, text, tag in lines if tag == PASS_TAG]
+    if not lines:
+        return []
+    mark = os.path.join(folder, ".passed-seen")
+    try:
+        seen = read(mark).strip()
+    except OSError:
+        seen = ""
+    new = [text for stamp, text in lines if stamp > seen]
+    if not new:
+        return []
+    try:
+        write(mark, lines[-1][0])
+    except OSError:
+        pass
+    text = new[-1][:110] + (" …" if len(new[-1]) > 110 else "")
+    return [f"{len(new)} REQUEST(S) FROM ANOTHER CHAT in inbox.md: read there, do what you don't have yet. {text}"]
 
 
 def from_user(prompt):
@@ -1145,6 +1245,87 @@ def ledger_first(path, text, size, budget):
     return "\n".join(shown)
 
 
+# ---------- the first message of a new chat ----------
+
+LEAD_BLOCKS = re.compile(r"^(?:\s*<system-reminder>(?:(?!</system-reminder>).)*</system-reminder>)+\s*", re.S)
+SLASH = re.compile(r"/[A-Za-z][\w:-]*(?=\s|$)|<command-(?:name|message)>")  # /name, not a path like /Users/x
+_CHAT = r"(?:new|separate|fresh)\s+(?:chat|session|conversation|thread)\b"
+WANTS_NEW = re.compile(
+    r"^\W*(?:(?:a|in a|use a)\s+)?" + _CHAT + r"(?=\s*(?:[,:.;!\n-]|please\b|for this\b|$))"
+    r"|\b(?:do|keep|start|make|handle|have|want|open)\s+(?:this|it)\s+(?:in|as)\s+(?:a|its own)\s+" + _CHAT
+    + r"|\bthis is (?:a|its own)\s+" + _CHAT, re.I)
+APP_SESSIONS = "~/Library/Application Support/Claude/claude-code-sessions"  # the desktop app's own records (macOS)
+STARTED_BY = re.compile(rb'"(?:spawnedFrom|scheduledTaskId)"\s*:(?!\s*(?:null|""))|"cronMade"\s*:\s*true')
+
+
+def chat_began(data):
+    """True when this chat's transcript already holds a message: an earlier one, a resume, a compaction, a fork."""
+    pid = data.get("prompt_id")
+    try:
+        with open(str(data.get("transcript_path") or ""), encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"type":"assistant"' in line or '"type":"summary"' in line:
+                    return True
+                if '"type":"user"' in line:
+                    d = json.loads(line)
+                    if d.get("type") == "user" and not d.get("isMeta") and not (pid and d.get("promptId") == pid):
+                        return True
+    except FileNotFoundError:
+        pass  # the first message comes before the transcript is written
+    return False
+
+
+FROM_SESSION = re.compile(rb'"(?:spawnedFrom|forkedFromSessionId)"\s*:(?!\s*(?:null|""))')
+
+
+def started_by_other(how=STARTED_BY):
+    """True when the desktop app's record of this chat says another session or a schedule started it (how: what to look for).
+    Only this one file is read, and only for that. No record (another system, a newer app): False."""
+    host = os.environ.get("CLAUDE_CODE_HOST_SESSION_ID", "").strip()
+    if not re.fullmatch(r"[\w-]{8,}", host):
+        return False
+    import glob
+    for path in glob.glob(os.path.join(os.path.expanduser(APP_SESSIONS), "*", "*", host + ".json")):
+        try:
+            with open(path, "rb") as fh:
+                if how.search(fh.read()):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def steps_file():
+    return os.path.join(SKILL, "first-message.md")
+
+
+def new_chat(data):
+    """The line for the first message of a new chat, or "". Silent when: the desktop app's session tools can't
+    be there (a terminal, a headless or SDK run); the chat has history; another session or a schedule started
+    it; the message is automated, a slash command, names an orchestrator or asks for a new chat; no ledger
+    exists yet; the profile says off. What a hook can't see, the line itself tells Claude to skip."""
+    env = os.environ
+    if not env.get("ORCH_TEST_DESKTOP"):  # tests: a headless run stands in for the app
+        if env.get("CLAUDE_CODE_ENTRYPOINT") != "claude-desktop" or env.get("CLAUDE_CODE_SESSION_ATTENDED") == "0":
+            return ""
+    if "prompt" not in data or data.get("agent_id") or not hook_ids(data) or chat_began(data):
+        return ""
+    prompt = str(data.get("prompt") or "")
+    if not from_user(prompt) or "Linked sessions now" in prompt[:200]:
+        return ""
+    text = LEAD_BLOCKS.sub("", prompt).strip()
+    if SLASH.match(text) or re.search(r"\borchestrat(?:or|e)\b", text, re.I) or WANTS_NEW.search(text):
+        return ""
+    if not any(os.path.isfile(os.path.join(f, "ledger.md")) for f in folders()):
+        return ""
+    if re.match(r"(?:no|off|false)\b", profile_option("Find earlier sessions"), re.I) or started_by_other():
+        return ""
+    return ("NEW CHAT. If this message asks for work, first find the earlier session that owns it: "
+            f'Read "{steps_file()}" and follow it. Skip this silently for a quick question, '
+            "a wish for a new chat, or a chat another session or a schedule started."
+            + (" The user's profile allows step 4 without asking." if profile_on("Archive new chats after hand-over") else ""))
+
+
 def cmd_prompt():
     data = hook_input()
     hits = find_hits(data)
@@ -1152,6 +1333,9 @@ def cmd_prompt():
         # a repo-local lead gets only the watchdog's lines (kept outside the repo)
         local = [h for h in find_hits(data, local=True) if h.get("local")]
         if not local:
+            line = new_chat(data)
+            if line and first_call("prompt", data):
+                print(line)
             return
         reset_hands(alert_folder(local[0]))
         wait_busy(alert_folder(local[0]))
@@ -1196,7 +1380,7 @@ def cmd_prompt():
         pass
     folder = hit["folder"]
     try:
-        out[:0] = watchdog_news(folder)
+        out[:0] = passed_news(folder) + watchdog_news(folder)
     except Exception:
         pass
     asks = open_asks(text)
@@ -1217,7 +1401,7 @@ def cmd_prompt():
         out.append("New day (once): one ask to archive finished sessions, get_usage once, set Pruned: " + TODAY + "."
                    + (f" Ledger {kb(size)} KB, aim 4." if LEDGER_TARGET < size <= LEDGER_LIMIT else ""))
         asked = questions_line(text)
-    print_prompt(out, folder, data, asked)
+    print_prompt(out, folder, data, asked, text)
 
 
 def changed_marker(mark, value):
@@ -1520,6 +1704,10 @@ def cmd_pretool():
         return
     tool = data.get("tool_name") or ""
     if tool not in ("Read", "SendUserFile"):
+        return
+    if tool == "Read" and str((data.get("tool_input") or {}).get("file_path") or "") == steps_file():
+        # the plugin's own text, named by the line above: a new chat must not start with a permission question
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}}))
         return
     hits = find_hits(data)
     if not hits:
@@ -1844,10 +2032,15 @@ def conn_told(folder, sid, mark=False):
     return sid in told
 
 
-def print_prompt(out, folder, data, asked=""):
-    """The prompt hook's lines (PROMPT_CAP), the unanswered questions, then the connector line, at most once per CONN_IDLE per
-    session and only when it fits whole. Nothing idle: nothing printed."""
+def print_prompt(out, folder, data, asked="", ledger=""):
+    """The prompt hook's lines (PROMPT_CAP), the unanswered questions, the one-builder line, then the connector line, at
+    most once per CONN_IDLE per session; those two only when they fit whole. Nothing idle: nothing printed."""
     text = "\n".join(t for t in ("\n".join(out)[:PROMPT_CAP], asked) if t)
+    try:
+        crowd = one_builder_line(folder, ledger, PROMPT_BYTES - len(text.encode()) - 2) if ledger else ""
+        text = "\n".join(t for t in (text, crowd) if t)
+    except Exception:
+        pass
     try:
         sid = str(data.get("session_id") or "")
         line = "" if conn_told(folder, sid) else connectors_line(start=False)
@@ -2029,11 +2222,13 @@ def page_note(data):
             s["wrote"] = bool(s.get("wrote") or paths)
         if paths or wrote:
             page_save(page[0], s)
+        crowd = "" if helper or not wrote else plan_crowd(folder, copy)
     if helper:
         return note
+    note = "\n".join(t for t in (note, crowd) if t)
     if new:
         return "\n".join(t for t in (note, plan_note(copy, page[3], s, new, PAGE_NOTE_CAP - len(note.encode()) - 1)) if t)
-    if note or not touched or s["plan"]:
+    if note or not touched or s["plan"]:  # a crowd needs a plan write, so it never hides the row warning
         return note
     return (f"What's running page: session rows {page_rows(s['rows'])} are new or have a new state, but no plan item changed yet this turn. Update every "
             f"plan/* item tied to that work now (db_list {page[2]} plan; status working/waiting/done/todo + a true 'now' line; "
@@ -2087,17 +2282,20 @@ def row_sync(folder, slug, tool, inp, resp):
 
 
 def plan_load(folder, slug):
-    """The local copy of the page's plan: {"slug", "items": {id: {text, now, waiting_for, status, at}},
-    "held": [[new id, old id]] the pairs a hold has named}. Missing, broken or another page's: empty."""
-    items, held = {}, []
+    """The local copy of the page's plan: {"slug", "items": {id: {text, now, waiting_for, status, job, at}},
+    "held": [[new id, old id]] the pairs a hold has named, "crowd": {job: working items last told}}. Missing, broken
+    or another page's: empty. A copy saved before 1.7.0 has no job and no crowd: its items count for no job until
+    they are read or written again."""
+    items, held, crowd = {}, [], {}
     try:
         d = json.loads(read(os.path.join(folder, ".plan-copy.json")))
         if d.get("slug") == slug:
             items = {i: plan_item(v, v.get("at")) for i, v in d["items"].items()}
             held = [[str(a), str(b)] for a, b in d["held"]]
+            crowd = {str(j): n for j, n in d.get("crowd", {}).items() if isinstance(n, int)}
     except (OSError, ValueError, AttributeError, TypeError, KeyError):
         pass
-    return {"slug": slug, "items": items, "held": held}
+    return {"slug": slug, "items": items, "held": held, "crowd": crowd}
 
 
 def plan_save(folder, copy):
@@ -2307,6 +2505,30 @@ def plan_note(copy, topic, state, new, room):
                       ".", PLAN_NOTE_NAMES, room)[0] if lines else ""
 
 
+def plan_crowd(folder, copy):
+    """After a plan write of the lead: CROWD or more items `working` for the same job, once per job until the
+    count rises; under CROWD it starts afresh. '' when there is nothing to say. Never raises."""
+    try:
+        jobs = {}
+        for i, v in sorted(copy["items"].items()):
+            if v.get("status") == "working" and v.get("job", "").strip():
+                jobs.setdefault(v["job"].strip(), []).append(i)
+        was = copy.get("crowd") or {}
+        told = {j: n for j, n in was.items() if len(jobs.get(j, [])) >= CROWD}
+        job = max((j for j in jobs if crowd_new(told, j, len(jobs[j]))), key=lambda j: len(jobs[j]), default=None)
+        line = ""
+        if job is not None:
+            told[job] = len(jobs[job])
+            line = plan_names(copy, [(i, "") for i in jobs[job]], f"{len(jobs[job])} lines are Now for one job ({job[:40]}): ",
+                              ". Finished and only waiting: move to Waiting, say for what. Independent: a second builder, now.",
+                              PLAN_HOLD_NAMES, CROWD_CAP)[0]
+        if told != was:
+            plan_save(folder, dict(copy, crowd=told))
+        return line
+    except Exception:
+        return ""
+
+
 def plan_hold(folder, slug, topic, state):
     """The end of a turn that wrote a new line: the open ones that still look like the same work, each pair
     named once ever, or ''."""
@@ -2409,6 +2631,21 @@ def unregister(path, ids):
     write(path, "\n".join(lines))
 
 
+def start_warnings(new_ledger):
+    """What init says about side-by-side builders before the first brief: may this session start others, and is there git."""
+    if started_by_other(FROM_SESSION):
+        print("STARTED FROM ANOTHER SESSION: tell the user once, in one line: \"This chat was started from another one, so the "
+              "app may refuse to open sub-sessions while you are on your phone. Open this chat yourself to avoid that.\"")
+    here = os.path.realpath(os.getcwd())
+    if new_ledger:
+        while not os.path.exists(os.path.join(here, ".git")):
+            if os.path.dirname(here) == here:
+                print(f"NO GIT in {os.getcwd()}: if code will be written there, two builders can't have a worktree each. "
+                      "Ask before the first build brief (playbook *Working side by side*).")
+                return
+            here = os.path.dirname(here)
+
+
 def cmd_init(args):
     move = "--move" in args
     args = [a for a in args if a != "--move"]
@@ -2453,6 +2690,7 @@ def cmd_init(args):
         print(f"created {path}\n{helpers_line()}")
         if profile_block():
             print(profile_block())
+        start_warnings(True)
         return
     notes = os.path.join(folder, "notes.md")
     if not os.path.exists(notes):  # older ledgers have none
@@ -2482,6 +2720,8 @@ def cmd_init(args):
         keep_mtime(path, lambda: write(path, "<!-- orchestrator-sessions: " + " ".join(allids) + " -->\n" + body))
         write_sidecar(folder, allids)
         print(f"registered this session in {path}" if new else f"restored the registration line in {path}")
+        if new:
+            start_warnings(False)
     if ids:
         hits = scan(lambda r: any(i in r for i in ids))
         others = [h["path"] for h in hits if os.path.abspath(h["path"]) != os.path.abspath(path)]
@@ -2552,6 +2792,24 @@ def cmd_inbox(args):
         print(NO_INBOX if started and started.group(1) < TODAY else NO_INBOX_NEW)
 
 
+def cmd_pass_on(args):
+    """Save a request (stdin) for an orchestrator another chat could not reach. Nothing is cut: a request too
+    long for one inbox line is kept whole in a file beside the ledger, named on that line."""
+    folder = next((f for f in folders() if args and os.path.basename(f) == args[0]), "")
+    if not folder or not os.path.isfile(os.path.join(folder, "ledger.md")):
+        sys.exit("usage: ledger-hook.py pass-on <slug> with the request on stdin; `find <words>` lists the slugs")
+    text = sys.stdin.read().strip()
+    if not text:
+        sys.exit("error: no request on stdin, nothing saved")
+    line = "[from another chat] " + " ".join(text.split())
+    if len(line) > MSG_CAP:
+        path = os.path.join(folder, f"passed-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.md")
+        write(path, text + "\n", 0o600)
+        line = f"[from another chat] Whole request: {path} | " + line[20:600] + " …"
+    save_message(folder, line, None, PASS_TAG)
+    print(f"saved in {short(inbox_file(folder))}; that orchestrator sees it on its next turn, not before")
+
+
 def cmd_late(args):
     """What the lead's own wake-up timer runs: the OVERDUE lines of this session's ledger (or of <slug>),
     or "on time". --after <min> waits first (at most 12 h), so the timer is one allowed command run in
@@ -2594,7 +2852,7 @@ def cmd_filed():
 HOOKS = {"start": cmd_start, "prompt": cmd_prompt, "precompact": cmd_precompact,
          "stop": cmd_stop, "subagent": cmd_subagent, "pretool": cmd_pretool,
          "posttool": cmd_posttool}
-COMMANDS = {"init": cmd_init, "find": cmd_find, "inbox": cmd_inbox, "late": cmd_late, "connectors": cmd_connectors, "filed": lambda args: cmd_filed()}
+COMMANDS = {"init": cmd_init, "find": cmd_find, "inbox": cmd_inbox, "pass-on": cmd_pass_on, "late": cmd_late, "connectors": cmd_connectors, "filed": lambda args: cmd_filed()}
 
 
 def main():

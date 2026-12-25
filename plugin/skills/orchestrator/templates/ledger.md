@@ -8,6 +8,7 @@ Orchestrator ledger. Rules: the `orchestrator` skill (its `SKILL.md`). Short: ab
 - Orchestrator sessions: {{ORCH_LINK}}
 - Project folder: {{CWD}} · Sidebar group: <only if the profile lists groups> · Connectors: <none yet>
 - What's running page: <none yet; when made: link · slug: uuid (playbook *What's running page*)>
+- One at a time: <only what is really shared: one build, one simulator, one staging server; else delete this line. Code is still written side by side>
 - Notes (paths, how-tos, read when needed): notes.md next to this file
 
 ## Goal
@@ -24,7 +25,7 @@ Orchestrator ledger. Rules: the `orchestrator` skill (its `SKILL.md`). Short: ab
 <!-- One line per open decision: the question · options, recommended first · pic: /abs/path.png · meanwhile: what carries on · since when. -->
 
 ## Sessions
-<!-- [name](#<session id>) · branch or PR · status. A working helper: · working · expect HH:MM (start + its brief's Expected); the hook flags it OVERDUE 10 min after that. Never the time box. -->
+<!-- [name](#<session id>) · branch or PR · status. A working helper: · working · expect HH:MM (start + its brief's Expected); the hook flags it OVERDUE 10 min after that. Never the time box. Background helpers too: name (helper). 3 or more open asks on one builder: start a second one, or add why not to its line: · one builder: <why>. -->
 
 ## Decisions
 <!-- Dated, one line each, newest at the bottom. The hook keeps the last 10 and moves older ones to archive.md. The full record lives in the project's decision doc, if it has one. -->

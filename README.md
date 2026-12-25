@@ -31,7 +31,7 @@ Start a new session after installing.
 1. Open a session in your project and type `/orchestrator Checkout redesign` (any name for your piece of work).
 2. Say what you want, in your own words. It creates the ledger and starts.
 3. Answer when it asks. Everything that doesn't depend on your answer carries on.
-4. Come back any time. The ledger returns by itself after a compaction, `/clear` or a restart. In a new session: `/orchestrator resume <name>`.
+4. Come back any time. The ledger returns by itself after a compaction, `/clear` or a restart. Or open a new chat and just say what you want: Claude looks for the session that owns it. To move the work to a new session for good: `/orchestrator resume <name>`.
 
 If another plugin also has an `/orchestrator` command, use the full name: `/showrunner:orchestrator`.
 
@@ -42,9 +42,25 @@ If another plugin also has an `/orchestrator` command, use the full name: `/show
 </p>
 
 - **One chat for each piece of work.** This chat is the *orchestrator*. Small jobs it does itself. Big ones go to helpers.
-- **Helpers do the big jobs.** They are subagents or separate sessions, and they can work at the same time. Their long output stays out of your chat.
+- **Helpers do the big jobs.** They are subagents or separate sessions, and they work at the same time: independent changes each get their own builder. If a second one can't start, Claude says so and why. Their long output stays out of your chat.
 - **The ledger remembers.** It holds what you asked, what is running, what needs you and what you decided. When Claude Code shortens a long chat (a *compaction*), the ledger is printed again and the work carries on.
 - **It asks before the big steps.** It doesn't commit, push, merge, deploy, delete or message people without your yes.
+
+## A new chat finds the old one
+
+You don't need to remember which chat did what. Open a new chat, in any folder, and type your request. Once you have an orchestrator, Claude first looks for the earlier session that owns that work, archived ones too.
+
+- **One clear match:** it reopens that session, sends it your words, checks that it started and gives you the link. Then it asks whether to archive the new chat, or does it without asking if your profile says `Archive new chats after hand-over: yes`.
+- **Two could be it:** it asks you which one.
+- **No match, or a quick question:** it answers right there and doesn't mention the search.
+
+You don't need `/orchestrator` for this. If you want a separate chat, say "new chat" in your message.
+
+- **If the old session doesn't start:** the app can hold a message between two sessions, for example when only one of them bypasses permissions. Claude then saves your request in the old orchestrator's inbox, keeps the new chat and tells you the one thing to do.
+- **Permission prompts:** depending on your permission mode, the app can ask you before Claude searches, reopens or messages a session.
+- **It costs a few extra steps** at the start of a new chat about work, and it depends on Claude judging the match.
+- **Turn it off** with one line in `~/.claude/orchestrators/profile.md`: `Find earlier sessions: off`.
+- Only in the Claude desktop app. In a terminal or an automated run it stays silent.
 
 ## The What's running page
 
@@ -88,21 +104,23 @@ By hand: `/plugin`, then update it there. See [CHANGELOG.md](CHANGELOG.md) for w
 
 **This plugin runs code.** Claude Code shows only a general trust warning when you install, so read this part. The hooks are listed in [plugin/hooks/hooks.json](plugin/hooks/hooks.json). They run [one Python script](plugin/skills/orchestrator/scripts/ledger-hook.py), with your user account.
 
-In a session that is not an orchestrator they print nothing and save nothing. They do start for every session: a small shell check first, and once you have an orchestrator folder, the script reads your ledgers' session lists to see whether this session is in one. In an orchestrator session:
+In a session that is not an orchestrator they save nothing and print nothing, with one exception: the first message of a new chat in the desktop app gets one line that tells Claude to look for the earlier session, and Claude may read the steps for that (`first-message.md`) without a permission prompt. They do start for every session: a small shell check first, and once you have an orchestrator folder, the script reads your ledgers' session lists to see whether this session is in one. In an orchestrator session:
 
 | When | What the hook does |
 |---|---|
 | Session starts, `/clear`, compaction | Prints the ledger, your profile and recent sources for Claude |
-| You send a message | Saves your message to `inbox.md` in plain text; reminds Claude of open asks and late helpers; moves finished items to `archive.md` |
+| You send a message | Saves your message to `inbox.md` in plain text; reminds Claude of open asks, late helpers and 3 or more asks behind one builder; moves finished items to `archive.md` |
+| You send the first message of a new chat (not an orchestrator, desktop app only) | Prints one line for Claude: find the earlier session that owns this work |
 | Before compaction | Tells the summary what to keep |
 | A helper starts | Gives it the helper rules |
 | While a helper works | Watches the clock in the background and wakes Claude once when a helper is 10 minutes late (Claude Code 2.1.70 or later, macOS and Linux) |
 | Claude reads a picture over 1600 px (macOS) | Makes a smaller copy and reads that one, without a permission prompt for that read |
+| Claude reads the plugin's own `first-message.md` (any session) | Allows that one read without a permission prompt |
 | Claude sends you a picture | Refuses if Claude never opened it |
-| Claude uses a tool | Counts its own hands-on steps and, at 5, 10 and 20 in a turn, names what to hand to a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time, old lines beside a new one) |
+| Claude uses a tool | Counts its own hands-on steps and, at 5, 10 and 20 in a turn, names what to hand to a helper; reminds it to keep the What's running page true (a new job without its row, a job changed without its plan line, a wrong step time, old lines beside a new one, 3 or more lines under Now for one job) |
 | Claude finishes a reply | If a job on the What's running page changed and its plan line didn't, or an old plan line looks like the same work as a new one, asks Claude once to fix that before it stops. Otherwise nothing |
 
-- **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; a session's transcript, for two things: its start after `/clear` or a resume, to find the ledger again, and its latest part when Claude sends you a picture, to see whether Claude opened that picture.
+- **Reads:** the messages and tool names Claude Code passes to hooks; the ledger folder; `docs/dev/ledger.md`, `docs/dev/sources.md` and `.claude/settings*.json` in your project; a session's transcript: its start after `/clear` or a resume, to find the ledger again, and its latest part when Claude sends you a picture, to see whether Claude opened that picture. In a chat that is not an orchestrator, when you send a message: whether its transcript already has one. On its first message also the desktop app's own record of that chat (macOS), only to see whether another session or a schedule started it. The command that sets up an orchestrator looks at that same record, and at whether the folder has git.
 - **Writes:** `~/.claude/orchestrators/` (or `$ORCH_HOME`), and small temporary files in your system's temp folder. Nothing in your projects.
 - **Sends:** the hooks send nothing. No network, no telemetry. The What's running page is written by Claude with its own artifact tools, not by the hooks. What the hooks print becomes part of your Claude conversation, like anything else you type there.
 - **Private data:** `inbox.md` holds your messages word for word. Don't paste secrets, and don't share that folder.

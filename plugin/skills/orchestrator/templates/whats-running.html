@@ -47,6 +47,9 @@ details.row>summary:focus-visible{outline:2px solid var(--ink);outline-offset:2p
 .ttl{font:var(--title);flex:0 0 auto;max-width:100%;overflow-wrap:anywhere}
 .muted .ttl{color:var(--soft)}
 .kind{font-style:normal;font-size:var(--meta);line-height:20px;font-weight:600;color:var(--soft);background:var(--tag);padding:0 8px;border-radius:999px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* a job's helper count (and shared finish time) stays whole; only its name is cut */
+.kind.more{display:flex}.kind .nm{overflow:hidden;text-overflow:ellipsis}.kind .x{flex:none;white-space:pre}
+.ttl .x{font-size:var(--meta);font-weight:600;color:var(--soft);white-space:nowrap}
 .end{grid-column:3;grid-row:1;display:flex;align-items:center;gap:10px;height:24px}
 .t{font-size:var(--meta);line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--ink)}
 details.row>summary .end::after{content:'';flex:none;width:6px;height:6px;margin:0 3px 3px 0;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg);transition:transform 150ms ease}
@@ -99,6 +102,8 @@ const ago = t => { const s = Math.max(0, Math.round((Date.now() - t) / 1000)); r
 const mins = t => { const m = Math.round((Date.now() - t) / 60000); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; };
 const clean = v => String(v || '').trim();
 const at = x => x && ms(x.expect) ? hm.format(new Date(ms(x.expect))) : '';
+// helpers a job runs itself, only while it works: a whole number above 0, anything else shows nothing
+const helpers = x => x && x.state === 'working' && Number.isInteger(x.helpers) && x.helpers > 0 ? '· ' + x.helpers + (x.helpers === 1 ? ' helper' : ' helpers') : '';
 
 // steps of a job, newest first (the running step on top)
 const stepRows = id => S.steps.filter(s => s.job === id).sort((a, b) => (b.status === 'working') - (a.status === 'working') || ms(b.at) - ms(a.at));
@@ -108,11 +113,12 @@ const fresh = (id, x) => Math.max(0, ms(x && x.updated_at), ...S.steps.filter(s 
 const latest = (id, x) => { const s = stepRows(id)[0]; return s && ms(s.at) <= Date.now() + 120000 && ms(s.at) > ms(x && x.updated_at) ? (s.status === 'done' ? 'Done: ' : s.status === 'failed' ? 'Failed: ' : '') + clean(s.text) : ''; };
 const stepLi = s => '<li><span class="st">' + esc(s.text) + (s.status === 'failed' ? '<em class="fail">Failed</em>' : s.status === 'working' ? '<em class="now">Now</em>' : '') + '</span><time>' + (ms(s.at) ? hm.format(new Date(ms(s.at))) : '') + '</time></li>';
 
-// THE row, used by every section: lead mark, title, tag, time, supporting line, optional stale note, steps on open
+// THE row, used by every section: lead mark, title (+ helper count), tag (+ what belongs to the job), time, supporting line, optional stale note, steps on open
 function row(o) {
   const st = o.job ? stepRows(o.job) : [];
   const inner = '<span class="lead ' + o.lead + '"></span>' +
-    '<span class="head"><span class="ttl">' + esc(o.title) + '</span>' + (o.tag ? '<em class="kind">' + esc(o.tag) + '</em>' : '') + '</span>' +
+    '<span class="head"><span class="ttl">' + esc(o.title) + (o.count ? '&nbsp;<span class="x">' + esc(o.count) + '</span>' : '') + '</span>' +
+      (!o.tag ? '' : o.tagMore ? '<em class="kind more"><span class="nm">' + esc(o.tag) + '</span><span class="x"> ' + esc(o.tagMore) + '</span></em>' : '<em class="kind">' + esc(o.tag) + '</em>') + '</span>' +
     '<span class="end">' + (o.time ? '<span class="t">' + esc(o.time) + '</span>' : '') + '</span>' +
     (o.sub ? '<span class="sub">' + esc(o.sub) + '</span>' : '') +
     (o.up !== undefined ? '<span class="stale" data-up="' + o.up + '" hidden></span>' : '');
@@ -143,8 +149,17 @@ function render() {
     const t = clean(p.now) || (j && j.state !== 'done' ? clean(j.doing) : '');
     return p.sec === 'wait' && /^(needs|needs_you)$/.test(p.status) ? 'Needs you' + (t ? ': ' + t : '') : t;
   };
-  const planRow = (p, lead, extra) => { const j = p.job && byId(p.job);
-    return row({id: 'p:' + p.id, lead, title: p.text, tag: j && clean(j.name || j.id) !== clean(p.text) ? (j.name || j.id) : '', sub: (p.sec === 'now' && j && j.state !== 'done' && latest(p.job, j)) || planSub(p, j), job: p.job, ...extra}); };
+  // the job's name shows as the tag, or as the title when both are the same
+  const isJob = (p, j) => clean(j.name || j.id) === clean(p.text);
+  // A job's own time and helper count each show once, not on every line of the job.
+  // Time: on the Now items without a time of their own, the one named like the job, else the first.
+  // Count: on that same line, else the job's Now line named like it or first, else its first line in Waiting or Next.
+  const inSec = (j, sec) => plan.filter(p => p.job === j.id && p.sec === sec);
+  const pick = (list, j) => list.find(p => isJob(p, j)) || list[0];
+  const timeOn = j => j.state !== 'done' && at(j) ? pick(inSec(j, 'now').filter(p => !at(p)), j) : undefined;
+  const countOn = j => timeOn(j) || pick(inSec(j, 'now'), j) || inSec(j, 'wait')[0] || inSec(j, 'next')[0];
+  const planRow = (p, lead, {jobTime, ...extra}) => { const j = p.job && byId(p.job), tag = j && !isJob(p, j) ? (j.name || j.id) : '', n = j && countOn(j) === p ? helpers(j) : '';
+    return row({id: 'p:' + p.id, lead, title: p.text, count: tag ? '' : n, tag, tagMore: [n, jobTime ? '· ends ' + jobTime : ''].filter(Boolean).join(' '), sub: (p.sec === 'now' && j && j.state !== 'done' && latest(p.job, j)) || planSub(p, j), job: p.job, ...extra}); };
 
   // Needs you
   const covered = new Set(S.needs.map(n => n.session).filter(Boolean));
@@ -154,10 +169,12 @@ function render() {
   $('needs').innerHTML = needs.map((n, i) => row({id: 'n' + i, lead: 'dot needs_you', title: n.title, sub: n.sub})).join('');
 
   // Now: plan items set to working, then running sessions no plan item links to
+  // An item's own finish time wins, else its job's. A time several items share goes in the job's tag, so it doesn't read as one item's.
   const now = plan.filter(p => p.sec === 'now').map(p => { const j = p.job && byId(p.job);
-      return planRow(p, 'dot working', {time: j && j.state !== 'done' ? at(j) : '', up: j && j.state !== 'done' ? fresh(p.job, j) : 0}); })
+      const jt = j && timeOn(j) === p ? at(j) : '', inTag = jt && !isJob(p, j) && inSec(j, 'now').filter(q => !at(q)).length > 1;
+      return planRow(p, 'dot working', {time: at(p) || (inTag ? '' : jt), jobTime: inTag ? jt : '', up: j && j.state !== 'done' ? fresh(p.job, j) : 0}); })
     .concat(S.sessions.filter(x => x.state === 'working' && !linkedAny.has(x.id)).sort((a, b) => ms(a.expect) - ms(b.expect))
-      .map(x => row({id: 's:' + x.id, lead: 'dot working', title: x.name || x.id, sub: latest(x.id, x) || sessionSub(x), time: at(x), job: x.id, up: fresh(x.id, x)})));
+      .map(x => row({id: 's:' + x.id, lead: 'dot working', title: x.name || x.id, count: helpers(x), sub: latest(x.id, x) || sessionSub(x), time: at(x), job: x.id, up: fresh(x.id, x)})));
   $('now').innerHTML = now.length ? now.join('') : '<li class="empty">Nothing running</li>';
 
   // Waiting: plan items set to needs/waiting, then idle or blocked sessions no open plan item links to

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.0 (2026-12-25)
+
+- **Independent changes run side by side.** Fire off several at once, and each independent one gets its own builder instead of a place in one builder's queue.
+- **No silent queue.** When a second builder can't start, Claude tells you in the same turn: what waits, why, and what would fix it. It then uses the next way that works: a sub-session, a background helper in its own worktree, or helpers on separate files.
+- **No git in the folder?** Claude asks once, before the first build, for a yes to a local git repo: on your computer only, with secrets and personal data left out before the first commit.
+- **One simulator is no longer a reason for one builder.** Only the really shared thing (a build, a simulator or test phone, a staging server) goes one at a time. Code is written side by side, and the shortest finished change is tested first.
+- **A reminder that doesn't depend on Claude's memory.** With 3 or more open asks and one builder working, the message hook prints one line: start a second builder, or write why not. It comes again only when the number rises, and not at all once a reason is written. It counts what is in the ledger, so it can also count asks that depend on each other.
+- **What's running page:** when 3 or more lines of one job stand under Now, Claude gets one note to move the finished ones to Waiting and give the independent ones a second builder. A line can have its own finish time (`expect`), and a job can show how many helpers it runs (`helpers`). A page you already have gets the new version once, with the same link and data; a page someone changed by hand is left alone.
+- Claude names background helpers in its status lines, not only sessions.
+- A new orchestrator that was started from another chat tells you once that the app may refuse sub-sessions while you are on your phone, and how to avoid it (macOS).
+- Start a new session after updating, so the new hooks are loaded.
+
+## 1.6.0 (2026-12-23)
+
+- **A new chat finds the old session by itself.** Type your request in a new chat, in any folder. Claude looks for the earlier session that owns that work, archived ones too, reopens it, sends it your words and tells you where it went. Two could match: it asks which. Nothing matches: it does the work in the new chat and doesn't mention the search.
+- **Your request doesn't get lost.** Claude checks that the old session really started. If it didn't, Claude saves the request in that orchestrator's inbox (new command `ledger-hook.py pass-on`), keeps the new chat and tells you the one thing to do. It never changes a session's permission mode.
+- The new chat is archived only after the old session is working, and only on your yes, or with `Archive new chats after hand-over: yes` in your profile.
+- On by default once you have an orchestrator, in the Claude desktop app only. `Find earlier sessions: off` in your profile turns it off.
+- For this the prompt hook now prints one line on the first message of a new chat that is not an orchestrator. It stays silent in chats started by another session or a schedule, in headless runs, in resumed chats, after a slash command, and when you name an orchestrator or ask for a new chat.
+- An orchestrator that sends a request to another one now also checks that it arrived.
+- Start a new session after updating, so the new hooks are loaded.
+
 ## 1.5.1 (2026-12-23)
 
 - **A small fix gets one check round, 15 minutes at most.** When the time is up, or the fault is still there after one correction, Claude tells you what works, what doesn't and what comes next, and starts no new round. Payments, sign-in and customer data can get more.

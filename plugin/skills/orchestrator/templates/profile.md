@@ -11,7 +11,11 @@ Everything is optional. Comments like this one are ignored. -->
 The What's running page is on; write off here to turn it off:
 - What's running page: on
 
+A new chat looks for the earlier session that owns the work; write off here to turn it off:
+- Find earlier sessions: on
+
 Options for the hooks (all off unless listed):
+- Archive new chats after hand-over: yes (no question, once the earlier session is working)
 - Track connectors: yes (also lets it switch unused ones off, for your whole account)
 - Keep connectors on: Slack
 

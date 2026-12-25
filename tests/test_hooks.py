@@ -262,7 +262,8 @@ for kb, name in ((30, "30 KB"), (31, "31 KB")):
     if kb == 31:
         open(G11, "w").write(sized(kb * 1024).replace("## Decisions\n", "## Backlog\n"))  # Decisions would be trimmed
         rc, out, err = hook("prompt", {"session_id": SID_A, "prompt": "hello"}, host=HOST_A)
-        check("11b 31 KB: prompt hook says so, within 300 characters", "Over 30 KB" in out and len(out) <= 301, out)
+        own = "\n".join(l for l in out.splitlines() if not l.startswith("ONE BUILDER"))  # 12 asks on one builder: a line outside the 300
+        check("11b 31 KB: prompt hook says so, within 300 characters", "Over 30 KB" in own and len(own) <= 301, out)
 open(G11, "w").write(sized(8 * 1024))
 rc, out, err = hook("start", {"session_id": SID_A, "source": "startup"}, host=HOST_A)
 check("11b 8 KB: printed whole, no prune or cut message, no Read line",
@@ -2158,6 +2159,287 @@ run(HOOK, ["late", "wait-timer"])
 check("66 docs: the playbook says what wakes the lead, from which version, and that a closed lid stops everything",
       all(w in play55 for w in ("asyncRewake", "2.1.70", "With the lid closed nothing runs", "late <slug> --after")))
 
+
+# 67 the first message of a new chat: one line that sends Claude looking for the session that owns the work
+APP67 = {"CLAUDE_CODE_ENTRYPOINT": "claude-desktop", "CLAUDE_CODE_SESSION_ATTENDED": "1"}
+proj67 = os.path.join(home, ".claude", "projects", "-proj-67")
+os.makedirs(proj67)
+n67 = [0]
+def new67(prompt="Make the gift note bigger on the checkout page", lines=None, env=None, host="local_67676767-0000", **kw):
+    """The prompt hook in a chat no ledger knows. lines: its transcript; None: not written yet, as on a real first message."""
+    n67[0] += 1
+    sid = f"67676767-{n67[0]:04d}"
+    t = os.path.join(proj67, sid + ".jsonl")
+    if lines is not None:
+        with open(t, "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(l, separators=(",", ":")) + "\n" for l in lines)
+    data = {"session_id": sid, "transcript_path": t, "prompt_id": "p-now", "cwd": home, "prompt": prompt, **kw}
+    e = {**APP67, "CLAUDE_CODE_HOST_SESSION_ID": host, **(env or {})}
+    return run(HOOK, ["prompt"], stdin=json.dumps(data), extra={k: v for k, v in e.items() if v is not None})[1]
+def user67(text, pid):
+    return {"type": "user", "promptId": pid, "message": {"role": "user", "content": text}}
+
+profile(None)
+o67 = new67()
+steps67 = os.path.join(SKILL, "first-message.md")
+check("67 the first message of a new chat gets one line that names the steps file", o67.count("\n") == 1 and o67.startswith("NEW CHAT.") and f'"{steps67}"' in o67 and os.path.isfile(steps67), o67)
+check("67 the line is short: under 300 characters without the path", len(o67.replace(steps67, "")) < 300, len(o67.replace(steps67, "")))
+check("67 also when its own message is already in the transcript, after notes and hook output",
+      new67(lines=[{"type": "queue-operation"}, {"type": "user", "isMeta": True, "message": {}}, user67("Make the gift note bigger", "p-now")]).startswith("NEW CHAT."))
+check("67 a picture with no text, a path as the first word, a worktree note before the text: still printed",
+      all(new67(p).startswith("NEW CHAT.") for p in ("", "/Users/sam/shot.png fix the header here", "<system-reminder>\nYou are in a git worktree.</system-reminder>\nFix the header")))
+check("67 once per chat: silent on the second message, also when the first got no answer",
+      new67(lines=[user67("Make it bigger", "p-1"), {"type": "assistant", "message": {}}]) == "" and new67(lines=[user67("Make it bigger", "p-1")]) == "")
+check("67 silent in a resumed, compacted or forked chat",
+      new67(lines=[{"type": "assistant", "message": {}}]) == "" and new67(lines=[{"type": "summary", "summary": "x"}]) == ""
+      and new67(lines=[{"type": "user", "isCompactSummary": True, "message": {}}]) == "")
+check("67 silent without the desktop app's session tools: a terminal, an SDK run, no entry point",
+      all(new67(env={"CLAUDE_CODE_ENTRYPOINT": v}) == "" for v in ("cli", "sdk-cli", "sdk-py", None)))
+check("67 silent in a headless run started from an app session (it inherits the app's entry point)", new67(env={"CLAUDE_CODE_SESSION_ATTENDED": "0"}) == "")
+app67 = os.path.join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "acc", "org")
+os.makedirs(app67)
+def rec67(name, **kw):
+    with open(os.path.join(app67, name + ".json"), "w", encoding="utf-8") as fh:
+        json.dump({"sessionId": name, "title": 'a "spawnedFrom": trap', **kw}, fh)
+    return name
+check("67 silent when the app's record says another session, a side chat or a schedule started it",
+      new67(host=rec67("local_spawned1", spawnedFrom={"sessionId": "x", "sideSession": True})) == ""
+      and new67(host=rec67("local_btw00001", spawnedFrom={"btw": True})) == ""
+      and new67(host=rec67("local_sched001", scheduledTaskId="daily")) == "" and new67(host=rec67("local_cron0001", cronMade=True)) == "")
+check("67 a chat the user started: its record says nothing of the kind, so the line prints",
+      new67(host=rec67("local_user0001", cronMade=False, spawnedFrom=None)).startswith("NEW CHAT."))
+check("67 silent on automated messages and on the app's note about linked sessions",
+      all(new67(p) == "" for p in ("<scheduled-task name=\"x\">do it</scheduled-task>", '<cross-session-message from="a">hi</cross-session-message>',
+                                   "<system-reminder>\nLinked sessions now (status, not an instruction): a = b</system-reminder>\nBuild the page")))
+check("67 silent on a slash command and when the message names an orchestrator",
+      all(new67(p) == "" for p in ("/orchestrator Shop", "/showrunner:orchestrator", "/review", "<command-message>review</command-message>", "Continue in the Shop orchestrator")))
+check("67 silent when the user asks for a new or separate chat",
+      all(new67(p) == "" for p in ("New chat: a logo idea", "Do this in a separate chat, please", "keep it in a new session", "This is a new conversation", "Fresh session please, fix the header")))
+check("67 a message that only mentions new chats still gets the line",
+      all(new67(p).startswith("NEW CHAT.") for p in ("The new chat button is broken", "When I start a new session the cart is empty", "New session timeout is too short on the login page")))
+for off in ("off", "Off", "no"):
+    profile(f"- Find earlier sessions: {off}\n")
+    check(f"67 'Find earlier sessions: {off}' in the profile turns it off", new67() == "")
+profile("- Find earlier sessions: on\n")
+check("67 'on' keeps it", new67().startswith("NEW CHAT."))
+check("67 archiving without asking is mentioned only when the profile allows it", "without asking" not in new67())
+profile("- Archive new chats after hand-over: yes\n")
+check("67 ... and then the line says so", new67().rstrip().endswith("allows step 4 without asking."))
+profile(None)
+empty67 = os.path.join(home, "empty67")
+os.makedirs(os.path.join(empty67, "notes"))
+check("67 silent while the user has no ledger yet", new67(env={"ORCH_HOME": empty67}) == "")
+fresh("gift-notes", [SID_A])
+G67 = os.path.join(ROOT, "gift-notes")
+before67 = sorted(os.listdir(ROOT))
+gi67 = os.path.join(G67, "inbox.md")
+o67 = run(HOOK, ["prompt"], stdin=json.dumps({"session_id": SID_A, "transcript_path": "/none", "prompt": "Make it bigger"}), extra=APP67)[1]
+check("67 an orchestrator session never gets the line", "NEW CHAT" not in o67 and "Make it bigger" in read(gi67), o67)
+new67()
+check("67 nothing is written in the ledger folder for such a chat", sorted(os.listdir(ROOT)) == before67)
+dd67 = {"session_id": "67676767-twice", "transcript_path": "/none", "prompt_id": "p", "prompt": "Fix the header"}
+o67 = [run(HOOK, ["prompt"], stdin=json.dumps(dd67), extra={**APP67, "ORCH_NO_DEDUPE": ""})[1] for _ in range(2)]
+check("67 two copies of the plugin print it once", o67[0].startswith("NEW CHAT.") and o67[1] == "", o67)
+# the fallback: a request the old orchestrator never received
+req67 = 'Make the "gift note" bigger;\nsee $HOME and `this` /tmp/a b.png'
+rc, out, err = run(HOOK, ["pass-on", "gift-notes"], stdin=req67)
+last67 = [l for l in read(gi67).splitlines() if l.startswith("- 20")][-1]
+check("67 pass-on saves the request in that inbox, word for word, marked as from another chat",
+      rc == 0 and '[passed] | [from another chat] Make the "gift note" bigger; see $HOME and `this` /tmp/a b.png' in last67, last67 + err)
+p67 = lambda text="go on": run(HOOK, ["prompt"], stdin=json.dumps({"session_id": SID_A, "prompt": text}))[1]
+o67 = p67()
+check("67 the old orchestrator's next message shows it, first line, once, within the cap",
+      o67.startswith("1 REQUEST(S) FROM ANOTHER CHAT") and "gift note" in o67.splitlines()[0] and len(o67) <= 400 and "FROM ANOTHER CHAT" not in p67(), o67)
+run(HOOK, ["pass-on", "gift-notes"], stdin="Another one")
+os.utime(os.path.join(G67, "ledger.md"), (time.time() - 60,) * 2)
+o67 = hook("start", {"session_id": SID_A, "source": "resume"})[1]
+check("67 the start hook lists it too when the old session is reopened", "[from another chat] Another one" in o67, o67[:500])
+o67 = run(HOOK, ["prompt"], stdin=json.dumps({"session_id": SID_A, "prompt": '<cross-session-message from="a">hi</cross-session-message>'}))[1]
+check("67 it also shows when the next turn starts with a message from another session", "FROM ANOTHER CHAT" in o67, o67)
+big67 = "Long request line.\n" * 300
+rc, out, err = run(HOOK, ["pass-on", "gift-notes"], stdin=big67)
+f67 = [f for f in os.listdir(G67) if f.startswith("passed-")]
+check("67 a long request is kept whole in a private file the inbox line names", len(f67) == 1 and read(os.path.join(G67, f67[0])).strip() == big67.strip()
+      and f67[0] in read(gi67) and stat.S_IMODE(os.stat(os.path.join(G67, f67[0])).st_mode) == 0o600, f67)
+check("67 pass-on refuses an unknown slug, a path and an empty request", all(run(HOOK, a, stdin=i)[0] != 0 for a, i in
+      ((["pass-on", "nope"], "x"), (["pass-on"], "x"), (["pass-on", "../orchestrators/gift-notes"], "x"), (["pass-on", "gift-notes"], "  "))))
+pre67 = lambda f, tool="Read": hook("pretool", {"session_id": "67676767-pre", "tool_name": tool, "tool_input": {"file_path": f}})[1]
+check("67 reading the steps file needs no permission question; any other file is left to the app",
+      json.loads(pre67(steps67) or "{}").get("hookSpecificOutput", {}).get("permissionDecision") == "allow"
+      and all(pre67(f) == "" for f in (HOOK, steps67 + "/../SKILL.md", "/tmp/first-message.md", "first-message.md")))
+s67 = read(steps67)
+check("67 the steps file is short and holds every step", len(s67.encode()) < 3072 and all(w in s67 for w in (
+      "find <words>", "include_archived: true", "pass-on <slug>", "list_events", "unarchive_session", "Never change a session's permission mode",
+      "Don't mention the search", "ask the user which one", "only once the old session is really working")), len(s67.encode()))
+check("67 docs: the off line is in the profile template, playbook, README and changelog",
+      all("Find earlier sessions" in t for t in (read(os.path.join(SKILL, "templates", "profile.md")), play55, read(os.path.join(REPO, "README.md")), read(os.path.join(REPO, "CHANGELOG.md")))))
+check("67 hooks.json no longer says every other session is silent without the exception", "one line on the first message" in read(HOOKS_JSON))
+def ms67(**kw):
+    got = []
+    for _ in range(7):
+        at = time.time(); new67(**kw); got.append((time.time() - at) * 1000)
+    return sorted(got)[3]
+t67 = ms67(), ms67(lines=[user67("a", "p-1"), {"type": "assistant", "message": {}}] + [user67("x" * 2000, "p-2")] * 2000)
+check("67 fast: under 150 ms on the first message, and on a later one in a 4 MB chat", max(t67) < 150, t67)
+
+
+# 68 several asks behind one builder: one line on a message, one after a page write, neither repeated until the count rises
+S68 = "68686868-1111-2222-3333-444444444444"
+SLUG68 = "68686868-1111-4222-8333-444444444444"
+L68, _ = fresh("side-by-side", [S68], "")
+D68 = os.path.dirname(L68)
+BUILD68 = "- [App build](#local_1234abcd) · branch app · working"
+def led68(asks, *lines):
+    """asks: a number of [todo] asks after one [working] one, or the tags themselves."""
+    tags = ["[working]"] + ["[todo]"] * (asks - 1) if isinstance(asks, int) else asks
+    with open(L68, "w", encoding="utf-8") as fh:
+        fh.write(f"<!-- orchestrator-sessions: {S68} -->\n# Side by side\n\n## Setup\n- Status: active · Pruned: 2099-01-01\n- What's running page: {URL_A} · slug: {SLUG68}\n"
+                 "- One at a time: the simulator\n\n## Asks\n" + "".join(f"- **Change {i} (24 Dec):** {t} x\n" for i, t in enumerate(tags, 1))
+                 + "\n## Now\nx\n\n## Sessions\n<!-- [name](#<session id>) · working · one builder: <why> -->\n" + "".join(l + "\n" for l in lines) + "\n## Decisions\n")
+def say68(text="go on", **kw):
+    rc_, out_, err_ = run(HOOK, ["prompt"], stdin=json.dumps(dict({"session_id": S68, "prompt": text}, **kw)))
+    assert rc_ == 0, (rc_, err_)
+    return out_
+one68 = lambda: "\n".join(l for l in say68().splitlines() if l.startswith("ONE BUILDER"))
+def clear68(*names):
+    for f_ in names or (".one-builder",):
+        if os.path.exists(os.path.join(D68, f_)):
+            os.remove(os.path.join(D68, f_))
+led68(7, BUILD68); r = [say68(), one68(), one68()]
+check("68 7 open asks, one builder working: one line that names both, what to do and how to silence it; the next messages are quiet",
+      r[0].count("ONE BUILDER: 7 open asks, only App build is building") == 1 and "second builder now" in r[0] and "`· one builder: <why>`" in r[0] and r[1:] == ["", ""], r)
+print("      the line: " + r[0].splitlines()[-1])
+led68(8, BUILD68); r = [one68(), one68()]
+led68(6, BUILD68); r += [one68()]
+led68(8, BUILD68); r += [one68()]
+check("68 it comes back only when the count rises", "8 open asks" in r[0] and r[1:] == [""] * 3, r)
+led68(2, BUILD68); r = [one68()]; led68(3, BUILD68); r += [one68()]
+check("68 back under 3 asks it starts afresh", r[0] == "" and "3 open asks" in r[1], r)
+clear68(); led68(9, BUILD68 + " · one builder: all of them edit the checkout form"); r = [one68(), one68()]
+check("68 a written reason on that builder's line: quiet", r == ["", ""], r)
+r = []
+for why in (" · one builder: <why>", " · one builder:"):
+    clear68(); led68(9, BUILD68 + why); r.append(one68())
+check("68 an empty reason or the template's <why> is none", all(r), r)
+quiet68 = {"1 ask": (1, BUILD68), "2 asks": (2, BUILD68), "two builders": (9, BUILD68, "- Search page (subagent) · own worktree · working"),
+           "no builder working": (9, "- [App build](#local_1234abcd) · branch app · done 12:10", "- [Old](#local_9) · idle"),
+           "only a checker working": (9, "- Checker: the map · working · expect 23:59"), "no Sessions lines": (9,),
+           "the other asks need the user, are questions, seen or finished": (["[working]", "[todo]", "[needs you]", "[needs Sam]", "[question]", "[question 2099-01-01]", "[review]", "[parked]"], BUILD68)}
+for what, args in quiet68.items():
+    clear68(); led68(*args); r = one68()
+    check(f"68 quiet: {what}", r == "", r)
+for what, line in (("a checker beside the builder is not a second one", "- Checker: the map · working"), ("nor is a researcher or designer", "- designer: gift card · working"),
+                   ("nor a finished one that was working", "- Search page · its worktree is working fine now [done]")):
+    clear68(); led68(4, BUILD68, line); r = one68()
+    check("68 " + what, "4 open asks, only App build" in r, r)
+clear68(); led68(4, "- runner: build the search page · working · expect 23:59"); r = one68()
+check("68 a builder without a link counts too", "only runner: build the search page is building" in r, r)
+clear68(); led68(5, BUILD68); one68(); led68(5, "- [Search build](#local_5678) · working"); r = one68()
+check("68 another builder alone with them: said once for that one", "only Search build" in r, r)
+clear68(); led68(5, BUILD68)
+for bad in ("garbage", "[]", '{"local_1234abcd": "x"}'):
+    with open(os.path.join(D68, ".one-builder"), "w") as fh:
+        fh.write(bad)
+    r = [one68(), one68()]
+    check(f"68 a broken marker ({bad[:8]}): still one line, once", "5 open asks" in r[0] and r[1] == "", r)
+check("68 the marker is private", stat.S_IMODE(os.stat(os.path.join(D68, ".one-builder")).st_mode) == 0o600)
+clear68(".one-builder", ".asks", ".newday", ".overdue")
+led68(40, BUILD68 + " · expect " + time.strftime("%H:%M", time.localtime(time.time() - 3600)))
+with open(L68, encoding="utf-8") as fh:
+    t68 = fh.read().replace("Pruned: 2099-01-01", "Pruned: 2020-01-01").replace("[todo]", "[question]", 8).replace("Change ", "\u0637\u0644\u0628 \u0637\u0648\u064a\u0644 \u062c\u062f\u0627 " * 4)
+with open(L68, "w", encoding="utf-8") as fh:
+    fh.write(t68)
+r = [say68("how is it going?"), say68()]
+check("68 a full output stays within 1 KB, and a line that didn't fit comes with the next message",
+      all(len(o.encode()) <= 1024 for o in r) and sum("ONE BUILDER" in o for o in r) == 1, [len(o.encode()) for o in r])
+
+# 68 the page: 3 or more plan items `working` for one job
+def put68(*ops, resp='{"results":[{"version":1}]}', **kw):
+    ops = [{"op": "delete", "path": o} if isinstance(o, str) else {"op": "merge", "path": o[0], "data": o[1]} for o in ops]
+    rc_, out_, err_ = hook("posttool", dict({"session_id": S68, "tool_name": DBW, "tool_input": {"slug": SLUG68, "ops": ops}, "tool_response": resp}, **kw))
+    assert rc_ == 0, (rc_, err_)
+    return json.loads(out_)["hookSpecificOutput"]["additionalContext"] if out_ else ""
+def item68(i, title, job="local_1234abcd", status="working", **kw):
+    return (f"plan/{i:02}", dict({"n": i, "text": title, "now": "Building", "status": status}, **({"job": job} if job else {}), **kw))
+def list68(docs):
+    hook("posttool", {"session_id": S68, "tool_name": DBL, "tool_input": {"slug": SLUG68, "collection": "plan"}, "tool_response": listed(docs)})
+C68, P68 = ".plan-copy.json", ".page-guard.json"
+W68 = "Cart Login Photos Map Gifts Search Menu".split()
+crowd68 = lambda t: "\n".join(l for l in t.splitlines() if "are Now for one job" in l)
+n = put68(*[item68(i, w) for i, w in enumerate(W68, 1)])
+check("68 page: 7 items working for one job in one write: one line, names them, both ways out, within the cap",
+      n.count("7 lines are Now for one job (local_1234abcd): plan/01 \"Cart\"") == 1 and "move to Waiting, say for what" in n and "second builder" in n and len(n.encode()) <= 700, n)
+print("      the page line: " + n)
+r = [put68(item68(2, "Login", now="Finished, waits for the simulator")), put68(item68(3, "Photos", status="waiting"), item68(4, "Map", status="waiting")), put68(item68(3, "Photos"))]
+check("68 page: not again while the count doesn't rise", [crowd68(t) for t in r] == [""] * 3, r)
+r = crowd68(put68(item68(4, "Map"), item68(8, "Profile")))
+check("68 page: it rises: said again", r.startswith("8 lines are Now"), r)
+put68(*[item68(i, "x", status="waiting") for i in range(1, 7)]); r = crowd68(put68(item68(1, "Cart")))
+check("68 page: under 3 it starts afresh", r.startswith("3 lines are Now"), r)
+clear68(C68, P68)
+r = [put68(item68(1, "Cart"), item68(2, "Login")), put68(*[item68(i, w, job=f"helper_{i}") for i, w in enumerate(W68[2:], 3)]), put68(item68(9, "Menu", status="done"), item68(10, "Terms", status="todo"))]
+check("68 page: 2 items of one job, or many jobs, or not working: quiet", [crowd68(t) for t in r] == [""] * 3, r)
+clear68(C68, P68)
+r = put68(*[item68(i, w, job=None) for i, w in enumerate(W68, 1)])
+check("68 page: items without a job never count together", crowd68(r) == "", r)
+with open(os.path.join(D68, C68), "w") as fh:  # as 1.6.0 saved it
+    json.dump({"slug": SLUG68, "items": {f"{i:02}": {"text": w, "now": "x", "status": "working", "at": 1.0} for i, w in enumerate(W68, 1)}, "held": [["01", "02"]]}, fh)
+r = put68(("plan/01", {"now": "Nearly there"}))
+c68 = json.loads(read(os.path.join(D68, C68)))
+check("68 page: an older copy without job: no warning, nothing lost", r == "" and len(c68["items"]) == 7 and c68["held"] == [["01", "02"]], (r, c68))
+list68([{"data": item68(i, w)[1], "id": f"{i:02}", "updatedAt": ago(2), "version": 1} for i, w in enumerate(W68, 1)])
+r = [put68(("steps/local_1234abcd_01", {"at": iso()})), put68(("plan/01", {"now": "Nearly"}))]
+check("68 page: ... after a db_list it knows the jobs: the next plan write gets the line, a step doesn't", crowd68(r[0]) == "" and crowd68(r[1]).startswith("7 lines"), r)
+clear68(C68, P68)
+r = [put68(*[item68(i, w) for i, w in enumerate(W68, 1)], agent_id="ag-1"), put68(*[item68(i, w) for i, w in enumerate(W68, 1)], resp='Error: {"error":{"code":"version_mismatch"}}')]
+check("68 page: a helper's write or a refused one: quiet", r == ["", ""], r)
+clear68(C68, P68)
+n = put68(("steps/a_01", {"at": iso(-900)}), *[item68(i, "A very long title that goes on and on for ever " + w) for i, w in enumerate(W68, 1)])
+check("68 page: with a wrong step time too, both are said within 700 bytes", "is wrong" in n and crowd68(n) and len(n.encode()) <= 700, (len(n.encode()), n))
+clear68(C68, P68); list68([ln("91", "Terms page", "Waits for legal"), ln("92", "Shipping text", "x", "todo")])
+n = put68(("steps/a_01", {"at": iso(-900)}), *[item68(i, "A very long title that goes on and on for ever " + w) for i, w in enumerate(W68, 1)])
+check("68 page: ... and with old open lines beside them", "is wrong" in n and crowd68(n) and "New plan line" in n and len(n.encode()) <= 700, (len(n.encode()), n))
+
+# 68 init: what stands in the way of side-by-side builders, before the first brief
+def init68(slug, record=None, git=False, sid="init6868-0000"):
+    host = "local_init6868-" + slug
+    at_ = os.path.join(home, "Library", "Application Support", "Claude", "claude-code-sessions", "a", "b")
+    os.makedirs(at_, exist_ok=True)
+    if record is not None:
+        with open(os.path.join(at_, host + ".json"), "w") as fh:
+            json.dump(record, fh)
+    cwd = os.path.join(home, "work-" + slug, "sub"); os.makedirs(cwd, exist_ok=True)
+    if git:
+        os.makedirs(os.path.join(home, "work-" + slug, ".git"), exist_ok=True)
+    p_ = subprocess.run([sys.executable, "-I", HOOK, "init", slug, "Piece"], capture_output=True, text=True, cwd=cwd,
+                        env={"HOME": home, "PATH": os.environ["PATH"], "TMPDIR": home, "CLAUDE_CODE_SESSION_ID": sid + slug, "CLAUDE_CODE_HOST_SESSION_ID": host})
+    assert p_.returncode == 0, p_.stderr
+    return p_.stdout
+r = init68("no-git"); check("68 init: a folder without git is said, a session the user started is not", "NO GIT in" in r and "STARTED FROM" not in r, r)
+r = init68("with-git", {"spawnedFrom": None}, git=True); check("68 init: git in a parent folder: nothing said", "NO GIT" not in r and "STARTED FROM" not in r, r)
+r = [init68("spawned", {"spawnedFrom": {"id": "x"}}, git=True), init68("forked", {"forkedFromSessionId": "x"}, git=True), init68("planned", {"scheduledTaskId": "x"}, git=True)]
+check("68 init: started or forked from another session: the line for the user; a schedule is not one", ["STARTED FROM ANOTHER SESSION" in t for t in r] == [True, True, False], r)
+r = init68("spawned", git=True); check("68 init: the same session again: not repeated", "already registered" in r and "STARTED FROM" not in r, r)
+r = init68("spawned", {"spawnedFrom": {"id": "x"}}, git=True, sid="second68-0000"); check("68 init: a new session on that ledger: said there too", "registered this session" in r and "STARTED FROM" in r or "already" in r, r)
+
+# 68 the rules agree across files
+s68, p68, b68, l68 = (read(os.path.join(SKILL, f)) for f in ("SKILL.md", "playbook.md", "templates/brief.md", "templates/ledger.md"))
+check("68 rule 8 survives a compaction: second builder at once, never silently, reason and fix the same turn, and where to read more",
+      all(w in s68.split("## Sub-sessions")[0] for w in ("Independent asks run side by side", "at once", "never queue silently", "with the reason and the fix", "*Working side by side*")))
+w68 = re.search(r"^## Working side by side$(.*?)^## ", p68, re.M | re.S).group(1)
+check("68 the playbook section: the order, git only on a yes and ignored first, the bottleneck, the reason, the second complaint",
+      all(w in w68 for w in ("use_worktree: true", 'isolation: "worktree"', "no remote", "`.gitignore` first", "- One at a time: <what>", "written and type-checked", "shortest finished work", "· one builder:", "second time"))
+      and w68.index("use_worktree") < w68.index("isolation:") < w68.index(".gitignore"))
+check("68 the reason and the shared thing are in the ledger template; `helpers` and `expect` in the playbook, `helpers` in the brief beside the steps rule",
+      "- One at a time:" in l68 and "· one builder: <why>" in l68 and "status, job, expect, done_at" in p68 and "a whole number, not text" in p68 and "waiting_for, helpers}" in p68 and '"helpers"' in b68 and "Write only `steps/*` and that one field" in b68)
+tpl68 = p68.split("**A newer template.**")[1].split("**Show the page.**")[0]
+check("68 a newer template: same slug, known hash, a customised or shared page is safe, and the Setup line that remembers it still names the page",
+      all(w in tpl68 for w in ("b82a0a4c6f82da77debe851d14661ab7e1d96b3dfc53f82c2287f9394308b891", "base_version", "customised", "needs the user's yes", "`db`", "Never leave out `slug`"))
+      and "never publish it again" not in p68)
+with open(L68, "w", encoding="utf-8") as fh:
+    fh.write(f"<!-- orchestrator-sessions: {S68} -->\n# Side by side\n\n## Setup\n- What's running page: {URL_A} · slug: {SLUG68} · template 1.7.0\n")
+r = post("Agent", {"prompt": "x"}, sid=S68)[1]
+check("68 the hooks read the page line with the template version on it", SLUG68 in r, r)
 
 shutil.rmtree(home)
 print(f"\n{sum(results)} of {len(results)} passed" + ("" if all(results) else "  <-- FAILURES"))

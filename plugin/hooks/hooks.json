@@ -1,5 +1,5 @@
 {
-  "description": "Keeps an orchestrator's ledger in view. Silent in every other session. No network.",
+  "description": "Keeps an orchestrator's ledger in view. In a new chat that is no orchestrator, one line on the first message: look for the earlier session that owns this work. Silent in every other session. No network.",
   "hooks": {
     "SessionStart": [
       {
