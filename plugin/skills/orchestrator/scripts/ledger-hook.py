@@ -11,6 +11,8 @@ Hooks (each reads its JSON from stdin and prints text or JSON for Claude):
               note, one line names the user's questions ([question] asks) still unanswered.
               3 or more open asks with one builder working: one line, start a second one or write why not
               (see one_builder), again only when the count rises.
+              When the plugin was updated while this chat was open: one line, once, to load the new rules
+              (see rules_line). The app loads an update into open chats; only the text already read is old.
               In a new desktop-app chat that is no orchestrator, its first message gets one line: look for
               the earlier session that owns this work, by the steps in first-message.md (see new_chat).
   precompact  PreCompact: tell the compaction summary what an orchestrator must keep.
@@ -1006,6 +1008,11 @@ def cmd_start():
         return
     text = start_output(hits, data.get("source"))
     print(text)
+    if data.get("source") in ("startup", "clear"):  # nothing read yet: what it loads now is the current text
+        try:
+            rules_told(alert_folder(hits[0]), [str(data.get("session_id") or "")], rules_now())
+        except Exception:
+            pass
     if CONN_HEAD in text:  # said at start: the prompt hook waits 2 h before it says it again
         try:
             conn_told(alert_folder(hits[0]), str(data.get("session_id") or ""), mark=True)
@@ -2032,10 +2039,69 @@ def conn_told(folder, sid, mark=False):
     return sid in told
 
 
+# ---------- an update reaches a chat that is already open ----------
+
+RULES_FILES = ("SKILL.md", "playbook.md")
+RULES_SEEN = 6             # versions remembered per session, so two installed copies don't take turns telling it
+RULES_KEEP = 200           # sessions remembered per ledger
+RELOADS = re.compile(r"\s*(?:<command-name>)?/(?:[\w-]+:)?orchestrator\b")  # this message loads the rules itself
+
+
+def rules_now():
+    """A short name for the rules as installed right now. Spacing doesn't count: the app and the
+    terminal store the same file with other indents."""
+    import hashlib
+    text = "\0".join(" ".join(read(os.path.join(SKILL, name)).split()) for name in RULES_FILES)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def rules_told(folder, sids, now):
+    """True when this session has read, or was told about, the rules `now`; records it for every id in sids."""
+    path = os.path.join(folder, ".rules-read")
+    try:
+        seen = json.loads(read(path))
+        seen = {str(k): [str(v) for v in vs] for k, vs in seen.items()}
+    except (OSError, ValueError, TypeError, AttributeError):
+        seen = {}
+    known = all(now in seen.get(sid, []) for sid in sids)
+    if not known:
+        for sid in sids:
+            old = [v for v in seen.pop(sid, []) if v != now]
+            seen[sid] = (old + [now])[-RULES_SEEN:]  # popped first: the newest session is last
+        os.makedirs(folder, exist_ok=True)
+        write(path, json.dumps(dict(list(seen.items())[-RULES_KEEP:])), 0o600)
+    return known
+
+
+def rules_line(folder, data, room):
+    """One line, once per session and version, when the installed rules are not the ones this chat read.
+    A session never recorded is told too: it began before this check existed. No room: it waits."""
+    sid = str(data.get("session_id") or "")
+    if not sid or data.get("agent_id"):
+        return ""
+    now = rules_now()
+    line = (f"RULES UPDATED while this chat was open; the ones you read are old. First thing this turn: invoke the "
+            f"`{agent_name('orchestrator')}` skill with `reload only`. It loads the new text; skip its start steps and "
+            "the page, keep this ledger. Read a playbook section again before you use it. No restart is needed; "
+            "don't mention this to the user.")
+    if RELOADS.match(str(data.get("prompt") or "")):
+        rules_told(folder, [sid], now)
+        return ""
+    if len(line.encode()) > room:
+        return ""
+    return "" if rules_told(folder, [sid], now) else line
+
+
 def print_prompt(out, folder, data, asked="", ledger=""):
-    """The prompt hook's lines (PROMPT_CAP), the unanswered questions, the one-builder line, then the connector line, at
-    most once per CONN_IDLE per session; those two only when they fit whole. Nothing idle: nothing printed."""
+    """The prompt hook's lines (PROMPT_CAP), the unanswered questions, the updated-rules line, the one-builder line, then
+    the connector line, at most once per CONN_IDLE per session; those three only when they fit whole. Nothing idle: nothing
+    printed."""
     text = "\n".join(t for t in ("\n".join(out)[:PROMPT_CAP], asked) if t)
+    try:
+        rules = rules_line(folder, data, PROMPT_BYTES - len(text.encode()) - 2)
+        text = "\n".join(t for t in (text, rules) if t)
+    except Exception:
+        pass
     try:
         crowd = one_builder_line(folder, ledger, PROMPT_BYTES - len(text.encode()) - 2) if ledger else ""
         text = "\n".join(t for t in (text, crowd) if t)
@@ -2667,6 +2733,11 @@ def cmd_init(args):
         unregister(other, ids)
         print(f"moved this session out of {other}")
     exists = os.path.exists(path)
+    if ids:  # the skill was loaded just now, so this session has the current rules
+        try:
+            rules_told(folder, ids, rules_now())
+        except Exception:
+            pass
     title = " ".join(args[1:])
     if not title and exists:
         title = next((l[2:].strip() for l in read(path).splitlines() if l.startswith("# ")), "")

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0 (2026-12-25)
+
+- **Updates reach open chats without a restart.** The desktop app already loads a plugin update into chats that are open; only the rules Claude had read stayed old. Now an open orchestrator gets one line on your next message and loads the new rules by itself. You do nothing and see no extra message about it.
+- It says so once per update, and only when the rules changed. Orchestrators from before this version are told once too.
+- Correction: earlier entries say to start a new session after updating. In the desktop app that is not needed. In a terminal session, run `/reload-plugins`.
+
 ## 1.7.0 (2026-12-25)
 
 - **Independent changes run side by side.** Fire off several at once, and each independent one gets its own builder instead of a place in one builder's queue.

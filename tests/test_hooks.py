@@ -66,6 +66,11 @@ def ledger(slug):
     return os.path.join(ROOT, slug, "ledger.md")
 
 
+def plain(out):
+    """A prompt hook's output without the updated-rules line, which a hand-registered session gets once (69)."""
+    return "\n".join(l for l in out.split("\n") if not l.startswith("RULES UPDATED"))
+
+
 def read(path):
     with open(path, encoding="utf-8") as fh:
         return fh.read()
@@ -778,7 +783,7 @@ def up(cmd, now_ts, payload=None):
     d.update(payload or {})
     return run(HOOK, [cmd], stdin=json.dumps(d), extra={"ORCH_TEST_NOW": now_ts})[1]
 o = up("prompt", at(14, 20))
-check("31 a working helper past its due time: one OVERDUE line", "OVERDUE: hooks audit (due 14:00). Look now (list_events or its files): if it waits on a question or a hung server, answer or stop it and finish its job from what it wrote." in o and len(o) <= 300, o)
+check("31 a working helper past its due time: one OVERDUE line", "OVERDUE: hooks audit (due 14:00). Look now (list_events or its files): if it waits on a question or a hung server, answer or stop it and finish its job from what it wrote." in o and len(plain(o)) <= 300, o)
 check("31 not yet due and [done] lines: silent", "cart build" not in o and "old check" not in o, o)
 o = up("prompt", at(14, 25), {"prompt": "again"})
 check("31 the same OVERDUE line is not repeated within 30 minutes", "OVERDUE" not in o, o)
@@ -905,7 +910,7 @@ check("37d init writes sources.md from the template", os.path.exists(os.path.joi
       and "word-for-word" in read(os.path.join(ROOT, "new-src-piece", "sources.md")).lower(), out + err)
 
 rc, out, err = hook("prompt", {"session_id": S_SID, "prompt": "What's the status on that?"})
-check("38 a status ask gets the STATUS ASK line first", out.startswith("STATUS ASK") and len(out) <= 300, out)
+check("38 a status ask gets the STATUS ASK line first", out.startswith("STATUS ASK") and len(plain(out)) <= 300, out)
 rc, out, err = hook("prompt", {"session_id": S_SID, "prompt": "make the card smaller"})
 check("38b an ordinary message gets no status line", "STATUS ASK" not in out, out)
 
@@ -1001,7 +1006,7 @@ check("44 the repo's own hook prints the ledger: plugin prints header and source
 rc, out, err = run(HOOK, ["precompact"], stdin=json.dumps({"session_id": L_SID, "cwd": proj}))
 check("44 precompact knows the repo-local lead", "This session is an orchestrator" in out, out[:120])
 rc, out, err = run(HOOK, ["prompt"], stdin=json.dumps({"session_id": L_SID, "prompt": "hi", "cwd": proj}), extra=child)
-check("44 prompt hook writes nothing in the repo", out == "" and "inbox.md" not in os.listdir(os.path.join(proj, "docs", "dev")), out[:120])
+check("44 prompt hook writes nothing in the repo", plain(out).strip() == "" and "inbox.md" not in os.listdir(os.path.join(proj, "docs", "dev")), out[:120])
 rc, out, err = run(HOOK, ["subagent"], stdin=json.dumps({"session_id": "sub-of-anyone", "agent_type": "runner"}), extra=child)
 check("44 subagents still get the helper rules", "HELPER RULES" in out, out[:120])
 
@@ -2440,6 +2445,62 @@ with open(L68, "w", encoding="utf-8") as fh:
     fh.write(f"<!-- orchestrator-sessions: {S68} -->\n# Side by side\n\n## Setup\n- What's running page: {URL_A} · slug: {SLUG68} · template 1.7.0\n")
 r = post("Agent", {"prompt": "x"}, sid=S68)[1]
 check("68 the hooks read the page line with the template version on it", SLUG68 in r, r)
+
+# 69 the plugin is updated while a chat is open: one line, once, to load the new rules (the app swaps the files in place)
+P69 = os.path.join(home, "plug69")
+shutil.copytree(PLUGIN, P69, ignore=shutil.ignore_patterns("__pycache__"))
+H69 = os.path.join(P69, "skills", "orchestrator", "scripts", "ledger-hook.py")
+def rule69(name, text):
+    with open(os.path.join(P69, "skills", "orchestrator", name), "a", encoding="utf-8") as fh:
+        fh.write(text)
+def say69(sid, prompt="hi", script=H69, cmd="prompt", **kw):
+    r_ = run(script, [cmd], stdin=json.dumps(dict({"session_id": sid, "prompt": prompt}, **kw)))
+    assert r_[0] == 0, r_
+    return [l for l in r_[1].split("\n") if l.startswith("RULES UPDATED")] if cmd == "prompt" else r_[1]
+def old69(slug, sid):
+    os.makedirs(os.path.join(ROOT, slug), exist_ok=True)
+    with open(ledger(slug), "w", encoding="utf-8") as fh:
+        fh.write(f"<!-- orchestrator-sessions: {sid} -->\n# {slug}\n\n## Setup\n- Status: active · Pruned: 2099-01-01\n\n## Asks\n")
+run(H69, ["init", "new69", "New"], "init6969-0000", "app_init69")
+r = [say69("init6969-0000"), say69("init6969-0000")]
+check("69 a chat that just started its orchestrator has the current rules: silent", r == [[], []], r)
+rule69("SKILL.md", "\n- A new rule.\n")
+r = [say69("init6969-0000"), say69("init6969-0000"), say69("init6969-0000", "more")]
+check("69 the skill changed under the open chat: one line on the next message, once", [len(x) for x in r] == [1, 0, 0], r)
+check("69 the line names the skill in full, `reload only`, and that no restart is needed",
+      r[0] and all(w in r[0][0] for w in (f"`{NAME}:orchestrator`", "`reload only`", "No restart is needed")) and len(r[0][0].encode()) < 500, r)
+rule69("playbook.md", "\nAnother rule.\n")
+r = [say69("init6969-0000"), say69("init6969-0000")]
+check("69 a changed playbook counts too", [len(x) for x in r] == [1, 0], r)
+rule69("SKILL.md", "\n\n   \n"); rule69("scripts/ctx.py", "\n# a comment\n")
+r = say69("init6969-0000")
+check("69 other spacing or a changed script: nothing to read again, silent", r == [], r)
+r = [say69("init6969-0000", script=HOOK), say69("init6969-0000"), say69("init6969-0000", script=HOOK)]
+check("69 two installed copies don't take turns telling it", r == [[], [], []], r)
+old69("old69", "old69690-0000")
+r = [say69("old69690-0000"), say69("old69690-0000")]
+check("69 an orchestrator from before this check is told once", [len(x) for x in r] == [1, 0], r)
+rule69("SKILL.md", "\n- Rule three.\n")
+r = [say69("old69690-0000", f"/{NAME}:orchestrator reload only"), say69("old69690-0000")]
+check("69 a message that loads the skill itself: no line, then or later", r == [[], []], r)
+rule69("SKILL.md", "\n- Rule four.\n")
+say69("old69690-0000", cmd="start", source="compact"); a = say69("old69690-0000")
+rule69("SKILL.md", "\n- Rule five.\n")
+say69("old69690-0000", cmd="start", source="clear"); b = say69("old69690-0000")
+check("69 after a compaction the chat still has the old text: told; after /clear it loads the new one: silent", (len(a), len(b)) == (1, 0), (a, b))
+before = sorted(os.listdir(ROOT)); r = say69("stranger-6969")
+check("69 a chat that is no orchestrator: nothing said, nothing written", r == [] and sorted(os.listdir(ROOT)) == before, r)
+rule69("SKILL.md", "\n- Rule six.\n")
+code69 = ("import importlib.util as u, sys\ns = u.spec_from_file_location('h', sys.argv[1]); h = u.module_from_spec(s); s.loader.exec_module(h)\n"
+          "f, d = sys.argv[2], {'session_id': 'old69690-0000'}\n"
+          "print([bool(h.rules_line(f, d, 100)), bool(h.rules_line(f, dict(d, agent_id='a'), 900)), bool(h.rules_line(f, d, 900)), bool(h.rules_line(f, d, 900))])")
+r = subprocess.run([sys.executable, "-I", "-c", code69, H69, os.path.join(ROOT, "old69")], capture_output=True, text=True, env={"HOME": home, "PATH": os.environ["PATH"]})
+check("69 no room in this message: it waits for the next; never to a helper", r.stdout.strip() == "[False, False, True, False]", r.stdout + r.stderr)
+with open(os.path.join(ROOT, "old69", ".rules-read"), "w") as fh:
+    fh.write("[broken")
+r = [say69("old69690-0000"), say69("old69690-0000")]
+check("69 a broken record: told once, then right again", [len(x) for x in r] == [1, 0], r)
+check("69 the skill says what `reload only` means", "- `reload only`" in read(os.path.join(SKILL, "SKILL.md")).split("## How it is invoked")[1])
 
 shutil.rmtree(home)
 print(f"\n{sum(results)} of {len(results)} passed" + ("" if all(results) else "  <-- FAILURES"))

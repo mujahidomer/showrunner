@@ -106,4 +106,5 @@ No session tools: skip this, use subagents (playbook *Outside the desktop app*).
 - `/orchestrator`, or in full `/<plugin>:orchestrator`, alone: this session becomes the orchestrator for its current work. Pick the name and slug yourself. If this session already has a ledger (the hook printed one, or `find` matches its title), resume it.
 - `/orchestrator <piece>`: the same, for the named piece (the name only labels the ledger).
 - `/orchestrator resume <slug>`: a hand-over the user asked for (playbook *Hand-over*).
-- Then follow playbook *Start a new orchestrator*.
+- `reload only` (a hook asks for it when the plugin was updated while this chat was open): these are the new rules, nothing else to do. Skip the start steps and the page, go on with the turn.
+- Otherwise follow playbook *Start a new orchestrator*.

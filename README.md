@@ -96,9 +96,11 @@ Start from [the example](plugin/skills/orchestrator/templates/profile.md). Your 
 
 ## Updates
 
-Automatic updates are off by default for marketplaces like this one. Turn them on once: `/plugin` > Marketplaces > select this marketplace > turn on auto-update.
+**Desktop app:** no restart. Keep *Sync automatically* on for this marketplace. The app looks for updates about every 20 minutes and loads them into the chats you have open. An open orchestrator then reads the new rules by itself on your next message.
 
-By hand: `/plugin`, then update it there. See [CHANGELOG.md](CHANGELOG.md) for what changed.
+**Terminal:** automatic updates are off by default for marketplaces like this one. Turn them on once: `/plugin` > Marketplaces > select this marketplace > turn on auto-update. By hand: `/plugin`, then update it there. In a session that is already open, run `/reload-plugins`.
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## What runs on your computer
 
